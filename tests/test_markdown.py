@@ -158,7 +158,7 @@ class MarkdownRenderTests(unittest.TestCase):
         reports = Mock()
         reports.fetchall.return_value = []
         reports.fetchone.return_value = None
-        db.execute.side_effect = [msg_result, [], reports, reports]
+        db.execute.side_effect = [msg_result, [], reports, reports, reports]
         with patch.object(curses, "has_colors", return_value=False), self.assertRaises(KeyboardInterrupt):
             CLI["chat"](screen, db, SimpleNamespace(room="personal_workspace", actor="connor"))
         rendered_texts = [
@@ -204,7 +204,7 @@ class MarkdownRenderTests(unittest.TestCase):
         reports = Mock()
         reports.fetchall.return_value = []
         reports.fetchone.return_value = None
-        db.execute.side_effect = [msg_result, [], reports, reports]
+        db.execute.side_effect = [msg_result, [], reports, reports, reports]
         with patch.object(curses, "has_colors", return_value=False), self.assertRaises(KeyboardInterrupt):
             CLI["chat"](screen, db, SimpleNamespace(room="personal_workspace", actor="connor"))
         rendered_texts = [

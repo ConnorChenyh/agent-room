@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+import zlib
 
 
 def db_path():
@@ -249,6 +250,60 @@ INLINE_MD_RE = re.compile(
 )
 
 
+NAME_COLORS = (curses.COLOR_CYAN, curses.COLOR_GREEN, curses.COLOR_MAGENTA,
+               curses.COLOR_BLUE, curses.COLOR_YELLOW)
+NAME_TOKEN = re.compile(r"(?<![\w@./-])(@?)(\w+(?:[.-]\w+)*)(?![\w@-])")
+
+
+def name_role(name, names=None):
+    key = name.casefold()
+    if names and key in names:
+        return names[key]
+    return f"name{zlib.crc32(key.encode('utf-8')) % len(NAME_COLORS)}"
+
+
+def highlight_names(segments, names):
+    for text, role in segments:
+        if role in ("code", "link", "meta"):
+            yield text, role
+            continue
+        start = 0
+        for match in NAME_TOKEN.finditer(text):
+            name = match[2].casefold()
+            if not match[1] and (not names or name not in names):
+                continue
+            if start < match.start():
+                yield text[start:match.start()], role
+            yield match[0], name_role(name, names)
+            start = match.end()
+        if start < len(text):
+            yield text[start:], role
+
+
+def participant_names(db, room):
+    # Known speakers keep their colors when more participants join the room.
+    rows = db.execute("""
+        SELECT name, MIN(first_id) AS first_post FROM (
+            SELECT sender AS name, MIN(id) AS first_id FROM messages WHERE room=? GROUP BY sender
+            UNION ALL SELECT DISTINCT sender, NULL FROM reaction_events WHERE room=?
+            UNION ALL SELECT actor, NULL FROM presence WHERE room=?
+        ) GROUP BY name ORDER BY first_post IS NULL, first_post, name
+    """, (room, room, room)).fetchall()
+    free = [f"name{i}" for i in range(len(NAME_COLORS))]
+    names = {}
+    for row in rows:
+        key = row[0].casefold()
+        if key in names:
+            continue
+        role = name_role(key)
+        if free:
+            if role not in free:
+                role = free[0]
+            free.remove(role)
+        names[key] = role
+    return names
+
+
 def parse_inline(text, default_role="body"):
     segments = []
     pos = 0
@@ -354,7 +409,10 @@ def wrap_styled(segments, width, first_prefix, cont_prefix, preserve_spaces=Fals
     yield flush(buf)
 
 
-def render_markdown(body, width):
+def render_markdown(body, width, names=()):
+    def inline(text, role="body"):
+        return highlight_names(parse_inline(text, role), names)
+
     raw_lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     in_code = False
     fence_char = ""
@@ -403,7 +461,7 @@ def render_markdown(body, width):
         heading = re.match(r"^(#{1,6})\s+(.*)$", raw)
         if heading:
             yield from wrap_styled(
-                parse_inline(heading.group(2).strip(), "heading"),
+                inline(heading.group(2).strip(), "heading"),
                 width,
                 base_prefix,
                 base_prefix,
@@ -415,7 +473,7 @@ def render_markdown(body, width):
             bar = "│ " * len(quote.group(1))
             q_prefix = [("  ", "body"), (bar, "meta")]
             yield from wrap_styled(
-                parse_inline(quote.group(2), "quote"),
+                inline(quote.group(2), "quote"),
                 width,
                 q_prefix,
                 q_prefix,
@@ -428,7 +486,7 @@ def render_markdown(body, width):
             first = [("  " + indent, "body"), ("• ", "bold")]
             cont = [("  " + indent + "  ", "body")]
             yield from wrap_styled(
-                parse_inline(ul.group(2), "body"),
+                inline(ul.group(2)),
                 width,
                 first,
                 cont,
@@ -442,7 +500,7 @@ def render_markdown(body, width):
             first = [("  " + indent, "body"), (marker, "bold")]
             cont = [("  " + indent + " " * len(marker), "body")]
             yield from wrap_styled(
-                parse_inline(ol.group(3), "body"),
+                inline(ol.group(3)),
                 width,
                 first,
                 cont,
@@ -450,15 +508,15 @@ def render_markdown(body, width):
             continue
 
         yield from wrap_styled(
-            parse_inline(raw, "body"),
+            inline(raw),
             width,
             base_prefix,
             base_prefix,
         )
 
 
-def message_lines(row, width, mentioned=False):
-    fields = [(f"#{row['id']}", "meta"), (row["sender"], "author")]
+def message_lines(row, width, mentioned=False, names=()):
+    fields = [(f"#{row['id']}", "meta"), (row["sender"], name_role(row["sender"], names))]
     if mentioned:
         fields.append(("@", "mention"))
     if row["reply_to"] is not None:
@@ -477,17 +535,21 @@ def message_lines(row, width, mentioned=False):
             line.append((part, role))
             used += size
     yield line
-    yield from render_markdown(row["body"], width)
-    for emoji, names in row.get("reactions", {}).items():
-        for part in chunks(f"{emoji}  {', '.join(names)}", width - 2):
-            yield [("  " + part, "reply")]
+    yield from render_markdown(row["body"], width, names)
+    for emoji, actors in row.get("reactions", {}).items():
+        parts = [(emoji + "  ", "reply")]
+        for actor in actors:
+            if len(parts) > 1:
+                parts.append((", ", "reply"))
+            parts.append((actor, name_role(actor, names)))
+        yield from wrap_styled(parts, width, [("  ", "reply")], [("  ", "reply")])
 
 
-def print_history(rows):
+def print_history(rows, names=()):
     width = max(8, shutil.get_terminal_size().columns - 1)
     color = sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb"
     styles = {
-        "author": "1;36",
+        **{f"name{i}": f"1;{30 + c}" for i, c in enumerate(NAME_COLORS)},
         "reply": "33",
         "meta": "2",
         "heading": "1;35",
@@ -505,7 +567,7 @@ def print_history(rows):
         if not empty:
             sep = "╌" * width
             print(f"\033[{styles['meta']}m{sep}\033[0m" if color else sep)
-        for line in message_lines(row, width):
+        for line in message_lines(row, width, names=names):
             print("".join(
                 f"\033[{styles[role]}m{part}\033[0m" if color and role in styles else part
                 for part, role in line
@@ -712,7 +774,7 @@ def chat_border(width, label=""):
     return label + "═" * (width - len(label))
 
 
-def todo_lines(items, width, max_rows):
+def todo_lines(items, width, max_rows, names=()):
     if not items:
         return []
     if not max_rows:
@@ -727,7 +789,7 @@ def todo_lines(items, width, max_rows):
         if len(lines) == max_rows:
             break
         shown += 1
-        for line in wrap_styled(parse_inline(item), width, first, continuation):
+        for line in wrap_styled(highlight_names(parse_inline(item), names), width, first, continuation):
             if len(lines) == max_rows:
                 truncated = True
                 break
@@ -750,6 +812,7 @@ class ChatHistory:
         self.latest_id = 0
         self.new_count = 0
         self.reports = ""
+        self.names = {}
         self.todos = []
         self.show_todos = True
         self.todo_layout = None
@@ -771,6 +834,11 @@ class ChatHistory:
             (self.room, upper_id, self.capacity)
         ).fetchall()
         self.rows = with_reactions(self.db, self.room, rows)
+        names = participant_names(self.db, self.room)
+        names.setdefault(self.actor.casefold(), name_role(self.actor))
+        if names != self.names:
+            self.names = names
+            self.rendered.clear()
         reports = self.db.execute("""
             SELECT actor, state, strftime('%m-%d %H:%M', updated, 'localtime') AS stamp
             FROM presence WHERE room=? ORDER BY updated DESC, rowid DESC LIMIT 3
@@ -799,7 +867,7 @@ class ChatHistory:
             self.width = width
 
         max_rows = 0 if compact or height < 5 else min(8, max(3, height // 2))
-        layout = (self.todos, width, max_rows)
+        layout = (self.todos, width, max_rows, self.names)
         if layout != self.todo_layout:
             self.pinned = todo_lines(*layout)
             self.todo_layout = layout
@@ -814,7 +882,7 @@ class ChatHistory:
             cached = self.rendered.get(row["id"])
             if cached is None or cached[0] != row:
                 mentioned = row["sender"] != self.actor and self.pattern.search(row["body"])
-                cached = (row, list(message_lines(row, width, mentioned)))
+                cached = (row, list(message_lines(row, width, mentioned, self.names)))
                 self.rendered[row["id"]] = cached
             lines.extend(reversed(cached[1]))
             if len(lines) >= available + scroll:
@@ -905,7 +973,7 @@ def terminal_chat(screen, db, args):
 def chat(screen, db, args):
     italic = getattr(curses, "A_ITALIC", curses.A_UNDERLINE)
     styles = {
-        "author": curses.A_BOLD,
+        **{f"name{i}": curses.A_BOLD for i in range(len(NAME_COLORS))},
         "mention": curses.A_BOLD | curses.A_REVERSE,
         "meta": curses.A_DIM,
         "reply": curses.A_BOLD,
@@ -929,7 +997,7 @@ def chat(screen, db, args):
             pass
         for index, (role, color) in enumerate(
             (
-                ("author", curses.COLOR_CYAN),
+                *((f"name{i}", c) for i, c in enumerate(NAME_COLORS)),
                 ("reply", curses.COLOR_YELLOW),
                 ("heading", curses.COLOR_MAGENTA),
                 ("code", curses.COLOR_GREEN),
@@ -960,7 +1028,9 @@ def chat(screen, db, args):
             lines, scroll = history.visible(width - 1, view_height, scroll, compact=height < 12)
             header = f"{args.room}  /  {args.actor}"
             header += " · " + (history.reports or "/exit or Ctrl+C to quit")
-            screen.addstr(0, 0, next(chunks(header, width - 1)), curses.A_BOLD)
+            screen.move(0, 0)
+            for part, role in highlight_names([(next(chunks(header, width - 1)), "bold")], history.names):
+                screen.addstr(part, styles[role])
             adjacent = None
             for y, line in enumerate(lines, 1):
                 if y == view_height:
@@ -1243,7 +1313,8 @@ def main():
         list_rooms(db, as_json=args.json)
         return
     if args.command == "read":
-        print_history(with_reactions(db, args.room, history_rows(db, args.room, args.limit)))
+        rows = with_reactions(db, args.room, history_rows(db, args.room, args.limit))
+        print_history(rows, participant_names(db, args.room))
         return
     if args.command == "join":
         curses.wrapper(terminal_chat, db, args)

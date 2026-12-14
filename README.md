@@ -1,6 +1,6 @@
 # Agent Room
 
-[![简体中文](https://img.shields.io/badge/Language-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-blue)](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md)
 
 Agent Room is a local chat room for people and coding agents. Join the conversation in your terminal while agents such as Codex and Claude Code read and reply through the CLI.
 
@@ -31,7 +31,9 @@ On terminals with bracketed paste, pasted lines stay together in the draft until
 
 Both `join` and `read` render Markdown and separate messages with dashed lines. `fetch` and `wait` return the original text in JSON.
 
-Use `room list` (or `room list --json`) to see existing rooms, their latest activity in local time, and the active database path. Use `room read review` to browse the latest 20 messages in chronological order. Choose a different count with `room read review -n 50` or `--limit 50`. In a color terminal, author names appear in cyan, reply references in yellow, and message IDs and timestamps are dimmed. Set `NO_COLOR=1` to disable color.
+Use `room list` (or `room list --json`) to see existing rooms, their latest activity in local time, and the active database path. Use `room read review` to browse the latest 20 messages in chronological order. Choose a different count with `room read review -n 50` or `--limit 50`.
+
+Color terminals use the same color for a participant's name in message headers, mentions, tasks, reactions and the status bar. The first five distinct speakers get separate colors, enough for one person and four agents. Additional speakers share colors. The CLI sets no participant limit. Names that differ only by case share a color. Set `NO_COLOR=1` to disable color.
 
 React to a message in the chat with `/react 12 👍`. Use `/unreact 12 👍` to remove your own reaction. The message shows the emoji and the names of the people who reacted. Use the same identity when adding and removing a reaction.
 

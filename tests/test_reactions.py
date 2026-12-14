@@ -76,6 +76,7 @@ class ReactionTests(unittest.TestCase):
         events = self.cli("fetch", "review", "--reactions")
         self.assertEqual([(e["action"], e["emoji"]) for e in events], [("add", emoji), ("remove", emoji)])
         self.assertEqual(self.cli("fetch", "review")[-1]["body"], "X!")
-        self.assertTrue(any(call.args[0] == "  " + emoji + "  bot" for call in screen.addstr.call_args_list))
+        text = "".join(call.args[0] for call in screen.addstr.call_args_list if len(call.args) == 2)
+        self.assertIn("  " + emoji + "  bot", text)
         for group in (emoji, "🇭🇰", "❤️", "1️⃣"):
             self.assertEqual(list(CLI["chunks"]("ab" + group, 3)), ["ab", group])

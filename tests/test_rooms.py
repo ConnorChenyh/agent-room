@@ -28,6 +28,24 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return result.stdout if success else result.stderr
 
+    def test_colors_follow_speakers_across_mentions_reactions_and_tasks(self):
+        actors = ["connor", "gemini", "codex", "alice", "bob", "claude"]
+        for actor in actors:
+            self.cli("send", "demo", "--as", actor, "hello")
+        names = CLI["participant_names"](self.db, "demo")
+        self.assertEqual(len(set(names.values())), 5)
+        self.assertEqual(len({names[a] for a in actors[:5]}), 5)
+        role = names["codex"]
+        row = dict(self.db.execute("SELECT * FROM messages WHERE sender='codex'").fetchone())
+        row.update(body="Hi @Codex, `@codex` abc@codex.com", reactions={"👍": ["codex"]})
+        lines = list(CLI["message_lines"](row, 70, names=names))
+        self.assertIn(("codex", role), lines[0])
+        self.assertIn(("@Codex", role), lines[1])
+        self.assertIn(("@codex", "code"), lines[1])
+        self.assertIn((" abc@codex.com", "body"), lines[1])
+        self.assertIn(("codex", role), lines[2])
+        self.assertIn(("codex", role), CLI["todo_lines"](["#12 codex verify"], 70, 3, names)[0])
+
     def test_pinned_todos_follow_summary_and_viewport(self):
         self.cli("send", "demo", "--as", "reader", "hello")
         args = SimpleNamespace(room="demo", actor="reader")

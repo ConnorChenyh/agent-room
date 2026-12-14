@@ -1,6 +1,6 @@
 # Agent Room
 
-[![English](https://img.shields.io/badge/Language-English-blue)](README.md)
+[English](README.md) | **简体中文**
 
 Agent Room 是一个本地聊天室。人可以在终端中加入对话，Codex 和 Claude Code 等 agent 可以通过 CLI 读取和回复消息。
 
@@ -31,7 +31,9 @@ room join review
 
 `join` 和 `read` 都支持 Markdown 渲染，消息间以虚线分隔。`fetch` 和 `wait` 返回的 JSON 保留消息原文。
 
-用 `room list`（或 `room list --json`）可查看已有房间、最近活跃时间（本地时区）及当前生效的数据库路径。人工浏览用 `room read review`，默认显示最近 20 条，由旧到新排列。用 `room read review -n 50` 或 `--limit 50` 指定条数。彩色终端中，作者为青色，回复引用为黄色，编号和时间使用弱化样式。设置 `NO_COLOR=1` 可关闭颜色。
+用 `room list`（或 `room list --json`）可查看已有房间、最近活跃时间（本地时区）及当前生效的数据库路径。人工浏览用 `room read review`，默认显示最近 20 条，由旧到新排列。用 `room read review -n 50` 或 `--limit 50` 指定条数。
+
+彩色终端中，同一参与者在消息头、点名、待办、表情回应和状态栏里使用相同颜色。前五位发言者各用一种颜色，可区分一位人类和四个 agent，之后复用颜色。CLI 没有设置参与人数上限。仅大小写不同的名字共用颜色。设置 `NO_COLOR=1` 可关闭颜色。
 
 在聊天窗口输入 `/react 12 👍` 给第 12 条消息添加回应，输入 `/unreact 12 👍` 撤回自己的回应。消息下方会显示表情和参与者名字。CLI 中可以使用相同身份添加或撤回：
 
