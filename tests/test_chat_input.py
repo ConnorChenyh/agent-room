@@ -13,6 +13,60 @@ CLI = runpy.run_path(str(ROOM))
 
 
 class ChatInputWrapTests(unittest.TestCase):
+    def test_queued_scroll_prefers_latest_direction_and_preserves_input(self):
+        screen = Mock()
+        screen.get_wch.side_effect = [curses.KEY_UP, curses.KEY_DOWN, curses.KEY_DOWN, "中"]
+        self.assertEqual(CLI["scroll_burst"](screen, curses.KEY_UP), (curses.KEY_DOWN, 2, "中"))
+        screen.get_wch.side_effect = [curses.KEY_UP, curses.error()]
+        self.assertEqual(CLI["scroll_burst"](screen, curses.KEY_UP), (curses.KEY_UP, 2, None))
+        screen.timeout.assert_called_with(200)
+
+    def test_history_refreshes_after_external_writes_and_resize(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, AGENT_ROOM_DB=str(Path(directory) / "room.db")
+        ):
+            reader = CLI["connect"]()
+            writer = CLI["connect"]()
+            self.addCleanup(reader.close)
+            self.addCleanup(writer.close)
+            actor = SimpleNamespace(room="review", actor="alice")
+            history = CLI["ChatHistory"](reader, actor)
+
+            def visible(width):
+                lines, _ = history.visible(width, 30, 0)
+                return ["".join(text for text, _ in line) for line in lines]
+
+            self.assertEqual(visible(50), [])
+            mid = CLI["send"](writer, actor, "**中文**" * 8)
+            wide = visible(50)
+            self.assertIn("  " + "中文" * 8, wide)
+            self.assertGreater(len(visible(18)), len(wide))
+            CLI["react"](writer, actor, mid, "👍", False)
+            self.assertIn("  👍  alice", visible(50))
+            CLI["react"](writer, actor, mid, "👍", True)
+            self.assertEqual(visible(50), wide)
+
+    def test_typing_and_scrolling_reuse_visible_markdown(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, AGENT_ROOM_DB=str(Path(directory) / "room.db")
+        ):
+            db = CLI["connect"]()
+            self.addCleanup(db.close)
+            with db:
+                db.executemany("INSERT INTO messages(room,sender,body) VALUES ('review','alice',?)",
+                               [(f"**{i}**\n" + "中文正文\n" * 20,) for i in range(200)])
+            screen = Mock()
+            screen.getmaxyx.return_value = (16, 60)
+            screen.get_wch.side_effect = ["a", curses.KEY_UP, curses.error(), curses.KEY_DOWN, curses.error(), curses.error(),
+                                          "中", KeyboardInterrupt()]
+            render = Mock(wraps=CLI["render_markdown"])
+            with patch.dict(CLI["chat"].__globals__, render_markdown=render), patch.object(
+                curses, "has_colors", return_value=False
+            ), patch.object(curses, "ACS_HLINE", ord("-"), create=True), self.assertRaises(KeyboardInterrupt):
+                CLI["chat"](screen, db, SimpleNamespace(room="review", actor="reader"))
+            self.assertEqual(render.call_count, 1)
+            self.assertEqual(screen.refresh.call_count, 5)
+
     def test_history_stays_put_until_return_to_latest(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -39,7 +93,14 @@ class ChatInputWrapTests(unittest.TestCase):
                     CLI["send"](db, writer, "new-2")
             raise KeyboardInterrupt
 
-        screen.get_wch.side_effect = keys()
+        events = keys()
+
+        def read_key():
+            if screen.timeout.call_args.args == (0,):
+                raise curses.error()
+            return next(events)
+
+        screen.get_wch.side_effect = read_key
         with patch.object(curses, "has_colors", return_value=False), patch.object(
             curses, "ACS_HLINE", ord("-"), create=True
         ), self.assertRaises(KeyboardInterrupt):

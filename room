@@ -595,6 +595,90 @@ def layout_draft(draft, cursor, text_width):
     return lines, cursor_row, cursor_col
 
 
+class ChatHistory:
+    def __init__(self, db, args):
+        self.db = db
+        self.room = args.room
+        self.actor = args.actor
+        self.pattern = mention_pattern(args.actor)
+        self.latest_id = 0
+        self.new_count = 0
+        self.version = None
+        self.rows = []
+        self.rendered = {}
+        self.capacity = 0
+        self.width = 0
+
+    def data_version(self):
+        # SQLite reports external commits and local writes separately.
+        return self.db.cursor().execute("PRAGMA data_version").fetchone(), self.db.total_changes
+
+    def load(self, needed, scroll, version):
+        upper_id = self.latest_id if scroll else 2**63 - 1
+        self.capacity = needed + 40
+        rows = self.db.execute(
+            "SELECT * FROM messages WHERE room=? AND id<=? ORDER BY id DESC LIMIT ?",
+            (self.room, upper_id, self.capacity)
+        ).fetchall()
+        self.rows = with_reactions(self.db, self.room, rows)
+        if not scroll and rows:
+            self.latest_id = rows[0]["id"]
+        self.new_count = 0
+        if scroll:
+            self.new_count = self.db.execute(
+                "SELECT COUNT(*) FROM messages WHERE room=? AND id>?", (self.room, self.latest_id)
+            ).fetchone()[0]
+        self.rendered = {row["id"]: self.rendered[row["id"]] for row in self.rows
+                         if row["id"] in self.rendered}
+        self.version = version
+
+    def visible(self, width, height, scroll):
+        needed = height + scroll
+        version = self.data_version()
+        if version != self.version or needed > self.capacity or (not scroll and self.new_count):
+            self.load(needed, scroll, version)
+        if width != self.width:
+            self.rendered.clear()
+            self.width = width
+
+        # Walk from the newest message back only as far as the viewport needs.
+        lines = []
+        for row in self.rows:
+            if lines:
+                lines.append([("╌" * width, "meta")])
+            cached = self.rendered.get(row["id"])
+            if cached is None or cached[0] != row:
+                mentioned = row["sender"] != self.actor and self.pattern.search(row["body"])
+                cached = (row, list(message_lines(row, width, mentioned)))
+                self.rendered[row["id"]] = cached
+            lines.extend(reversed(cached[1]))
+            if len(lines) >= needed:
+                break
+        if scroll and len(lines) <= height and self.new_count:
+            # A resize can bring the entire frozen history into view.
+            return self.visible(width, height, 0)
+        scroll = min(scroll, max(0, len(lines) - height))
+        return reversed(lines[scroll:scroll + height]), scroll
+
+
+def scroll_burst(screen, direction):
+    """Keep the latest uninterrupted direction and save the first non-scroll key."""
+    count = 1
+    screen.timeout(0)
+    try:
+        while True:
+            try:
+                key = screen.get_wch()
+            except curses.error:
+                return direction, count, None
+            if key not in (curses.KEY_UP, curses.KEY_DOWN):
+                return direction, count, key
+            count = count + 1 if key == direction else 1
+            direction = key
+    finally:
+        screen.timeout(200)
+
+
 def chat(screen, db, args):
     italic = getattr(curses, "A_ITALIC", curses.A_UNDERLINE)
     styles = {
@@ -635,8 +719,8 @@ def chat(screen, db, args):
                 styles[role] |= curses.color_pair(index)
     screen.timeout(200)
     draft, cursor, scroll = "", 0, 0
-    latest_id = 0
-    pattern = mention_pattern(args.actor)
+    history = ChatHistory(db, args)
+    pending_key = None
     notice = ""
     while True:
         height, width = screen.getmaxyx()
@@ -650,26 +734,8 @@ def chat(screen, db, args):
             view_height = height - 3 - input_height
             header = f"{args.room}  /  {args.actor}   ·   /exit or Ctrl+C to quit"
             screen.addstr(0, 0, next(chunks(header, width - 1)), curses.A_BOLD)
-            fetch_limit = max(height * 4, view_height + scroll + 40)
-            # Freeze the upper bound at the last displayed message while reading history.
-            upper_id = latest_id if scroll else 2**63 - 1
-            rows = db.execute(
-                "SELECT * FROM messages WHERE room=? AND id<=? ORDER BY id DESC LIMIT ?",
-                (args.room, upper_id, fetch_limit)
-            ).fetchall()
-            if not scroll and rows:
-                latest_id = rows[0]["id"]
-            lines = []
-            for row in with_reactions(db, args.room, reversed(rows)):
-                if lines:
-                    lines.append([("╌" * (width - 1), "meta")])
-                mentioned = row["sender"] != args.actor and pattern.search(row["body"])
-                lines.extend(message_lines(row, width - 1, mentioned))
-            max_scroll = max(0, len(lines) - view_height)
-            scroll = min(scroll, max_scroll)
-            end = len(lines) - scroll
-            start_line = max(0, end - view_height)
-            for y, line in enumerate(lines[start_line:end], 1):
+            lines, scroll = history.visible(width - 1, view_height, scroll)
+            for y, line in enumerate(lines, 1):
                 screen.move(y, 0)
                 for part, role in line:
                     screen.addstr(part, styles[role])
@@ -683,9 +749,7 @@ def chat(screen, db, args):
                 hint = notice
                 hint_style = styles["reply"]
             elif scroll:
-                new_count = db.execute(
-                    "SELECT COUNT(*) FROM messages WHERE room=? AND id>?", (args.room, latest_id)
-                ).fetchone()[0]
+                new_count = history.new_count
                 status = f"↓ {new_count} new" if new_count else "↑ history"
                 hint = f"{status} · Esc bottom · /exit quit"
                 hint_style = styles["meta"]
@@ -695,9 +759,14 @@ def chat(screen, db, args):
             screen.addstr(height - 1, 0, next(chunks(hint, width - 1)), hint_style)
             screen.move(input_y + (cursor_row - input_top), 2 + cursor_col)
         screen.refresh()
-        try:
-            key = screen.get_wch()
-        except curses.error:
+        key, pending_key = pending_key, None
+        while key is None:
+            try:
+                key = screen.get_wch()
+            except curses.error:
+                if screen.getmaxyx() != (height, width) or history.data_version() != history.version:
+                    break
+        if key is None:
             continue
         notice = ""
         if key in ("\n", "\r", curses.KEY_ENTER):
@@ -746,10 +815,9 @@ def chat(screen, db, args):
             cursor = cut
         elif key == "\x1b":
             scroll = 0
-        elif key == curses.KEY_UP:
-            scroll += 1
-        elif key == curses.KEY_DOWN:
-            scroll = max(0, scroll - 1)
+        elif key in (curses.KEY_UP, curses.KEY_DOWN):
+            direction, count, pending_key = scroll_burst(screen, key)
+            scroll = max(0, scroll + (count if direction == curses.KEY_UP else -count))
         elif key == curses.KEY_PPAGE:
             scroll += max(1, height - 5)
         elif key == curses.KEY_NPAGE:
