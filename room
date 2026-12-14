@@ -786,6 +786,7 @@ def chat(screen, db, args):
     screen.timeout(200)
     draft, cursor, scroll = "", 0, 0
     history = ChatHistory(db, args)
+    divider_state = None
     pending = deque()
     multiline = False
     notice = ""
@@ -802,12 +803,20 @@ def chat(screen, db, args):
             header = f"{args.room}  /  {args.actor}   ·   /exit or Ctrl+C to quit"
             screen.addstr(0, 0, next(chunks(header, width - 1)), curses.A_BOLD)
             lines, scroll = history.visible(width - 1, view_height, scroll)
+            adjacent = None
             for y, line in enumerate(lines, 1):
+                if y == view_height:
+                    adjacent = line
                 screen.move(y, 0)
                 for part, role in line:
                     screen.addstr(part, styles[role])
             sep_y = height - 2 - input_height
             screen.hline(sep_y, 0, curses.ACS_HLINE, width - 1)
+            # A terminal may wrap a wide glyph past the edge without curses noticing.
+            current_divider = (sep_y, width, scroll, adjacent)
+            if current_divider != divider_state:
+                screen.redrawln(sep_y, 1)
+                divider_state = current_divider
             input_y = sep_y + 1
             for idx, part in enumerate(visible_input):
                 prefix = "› " if input_top == 0 and idx == 0 else "  "

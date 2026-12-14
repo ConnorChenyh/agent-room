@@ -102,6 +102,9 @@ class ChatInputWrapTests(unittest.TestCase):
                 CLI["chat"](screen, db, SimpleNamespace(room="review", actor="reader"))
             self.assertEqual(render.call_count, 1)
             self.assertEqual(screen.refresh.call_count, 5)
+            # Typing alone leaves the divider intact. Each scroll changes the adjacent row.
+            self.assertEqual(screen.redrawln.call_count, 3)
+            screen.redrawln.assert_called_with(13, 1)
 
     def test_history_stays_put_until_return_to_latest(self):
         directory = tempfile.TemporaryDirectory()
