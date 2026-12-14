@@ -708,6 +708,10 @@ def open_todos(body):
     return items
 
 
+def chat_border(width, label=""):
+    return label + "═" * (width - len(label))
+
+
 def todo_lines(items, width, max_rows):
     if not items:
         return []
@@ -733,7 +737,7 @@ def todo_lines(items, width, max_rows):
         more += f"+{len(items) - shown} more "
     if more and len(more) + len("room summary ") <= width:
         more += "room summary "
-    lines.append([(more + "─" * (width - len(more)), "meta")])
+    lines.append([(chat_border(width, more), "body")])
     return lines
 
 
@@ -965,7 +969,7 @@ def chat(screen, db, args):
                 for part, role in line:
                     screen.addstr(part, styles[role])
             sep_y = height - 2 - input_height
-            screen.hline(sep_y, 0, curses.ACS_HLINE, width - 1)
+            screen.addstr(sep_y, 0, chat_border(width - 1))
             # A terminal may wrap a wide glyph past the edge without curses noticing.
             current_divider = (sep_y, width, scroll, adjacent)
             if current_divider != divider_state:

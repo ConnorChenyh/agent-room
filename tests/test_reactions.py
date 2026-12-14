@@ -71,8 +71,6 @@ class ReactionTests(unittest.TestCase):
         screen.get_wch.side_effect = keys
         db = CLI["connect"]()
         self.addCleanup(db.close)
-        self.addCleanup(patch.stopall)
-        patch.object(curses, "ACS_HLINE", ord("-"), create=True).start()
         with patch.object(curses, "has_colors", return_value=False), self.assertRaises(KeyboardInterrupt):
             CLI["chat"](screen, db, SimpleNamespace(room="review", actor="bot"))
         events = self.cli("fetch", "review", "--reactions")

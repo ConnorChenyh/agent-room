@@ -56,6 +56,7 @@ class RoomTests(unittest.TestCase):
         text = ["".join(value for value, _ in line) for line in lines]
         self.assertTrue(text[1].startswith("       "))
         self.assertIn("toggle)", text[1])
+        self.assertEqual(text[2], "═" * 89)
         narrow = CLI["todo_lines"](["中文👩🏽‍💻" * 30, "next"], 24, 3)
         self.assertEqual(len(narrow), 4)
         self.assertIn("… +1 more room summary", narrow[-1][0][0])

@@ -34,7 +34,7 @@ class ChatInputWrapTests(unittest.TestCase):
         args = SimpleNamespace(room="review", actor="reader")
         with patch.dict(CLI["chat"].__globals__, send=send), patch.object(
             curses, "has_colors", return_value=False
-        ), patch.object(curses, "ACS_HLINE", ord("-"), create=True):
+        ):
             CLI["chat"](screen, db, args)
         self.assertEqual([call.args[2] for call in send.call_args_list],
                          ["第一行\n/exit\n第三行", "one\ntwo", "first\nsecond"])
@@ -103,7 +103,7 @@ class ChatInputWrapTests(unittest.TestCase):
             render = Mock(wraps=CLI["render_markdown"])
             with patch.dict(CLI["chat"].__globals__, render_markdown=render), patch.object(
                 curses, "has_colors", return_value=False
-            ), patch.object(curses, "ACS_HLINE", ord("-"), create=True), self.assertRaises(KeyboardInterrupt):
+            ), self.assertRaises(KeyboardInterrupt):
                 CLI["chat"](screen, db, SimpleNamespace(room="review", actor="reader"))
             self.assertEqual(render.call_count, 1)
             self.assertEqual(screen.refresh.call_count, 5)
@@ -145,9 +145,7 @@ class ChatInputWrapTests(unittest.TestCase):
             return next(events)
 
         screen.get_wch.side_effect = read_key
-        with patch.object(curses, "has_colors", return_value=False), patch.object(
-            curses, "ACS_HLINE", ord("-"), create=True
-        ), self.assertRaises(KeyboardInterrupt):
+        with patch.object(curses, "has_colors", return_value=False), self.assertRaises(KeyboardInterrupt):
             CLI["chat"](screen, db, reader)
         self.assertEqual(frames[8][0], frames[9][0])
         self.assertIn("2 new", frames[9][1])
@@ -194,9 +192,7 @@ class ChatInputWrapTests(unittest.TestCase):
         msg_result.fetchall.return_value = []
         msg_result.fetchone.return_value = None
         db.execute.return_value = msg_result
-        with patch.object(CLI["curses"], "has_colors", return_value=False), patch.object(
-            CLI["curses"], "ACS_HLINE", ord("-"), create=True
-        ), self.assertRaises(KeyboardInterrupt):
+        with patch.object(curses, "has_colors", return_value=False), self.assertRaises(KeyboardInterrupt):
             CLI["chat"](screen, db, SimpleNamespace(room="personal_workspace", actor="connor"))
 
         # On the final draw, input should occupy 2 wrapped rows above the hint bar (row 15).
@@ -210,6 +206,7 @@ class ChatInputWrapTests(unittest.TestCase):
         self.assertTrue(any(y == 13 and text.startswith("› 一二三四五六七八") for y, text in input_draws))
         self.assertTrue(any(y == 14 and text.startswith("  九十甲乙") for y, text in input_draws))
         self.assertEqual(screen.move.call_args_list[-1].args, (14, 10))
+        screen.addstr.assert_any_call(12, 0, "═" * 19)
         hint_draws = [
             call.args[2]
             for call in screen.addstr.call_args_list
@@ -221,9 +218,7 @@ class ChatInputWrapTests(unittest.TestCase):
         narrow = Mock()
         narrow.getmaxyx.return_value = (8, 18)
         narrow.get_wch.side_effect = [KeyboardInterrupt()]
-        with patch.object(CLI["curses"], "has_colors", return_value=False), patch.object(
-            CLI["curses"], "ACS_HLINE", ord("-"), create=True
-        ), self.assertRaises(KeyboardInterrupt):
+        with patch.object(curses, "has_colors", return_value=False), self.assertRaises(KeyboardInterrupt):
             CLI["chat"](narrow, db, SimpleNamespace(room="personal_workspace", actor="connor"))
         narrow_hints = [
             call.args[2]
