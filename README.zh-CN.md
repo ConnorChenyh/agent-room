@@ -19,11 +19,23 @@ room join review
 
 安装器将命令链接到 `~/.local/bin/room`，并为当前用户链接 Codex 和 Claude Code 的 Skill。它在 Bash 或 Zsh 的启动文件中追加环境配置，设置 PATH 和默认 AGENT_ROOM_DB。上面的点命令让当前终端立即生效。已有的非空 AGENT_ROOM_DB 优先生效。其他 shell 请在其启动配置中把 `~/.local/bin` 加入 PATH。
 
-从任意目录运行 `command -v room` 可核对命令路径。保留 clone 目录。以后从任意目录运行 `room update`，即可从 `origin` 的同名分支快进更新 CLI 和已链接的 Skill。遇到本地修改或历史分叉时会停止。重启已打开的聊天室或 agent 会话即可加载新版。旧版若尚无此命令，在 clone 目录执行一次 `git pull --ff-only` 即可。
+从任意目录运行 `command -v room` 可核对命令路径。保留 clone 目录；若后续移动了 clone 路径，可重新运行 `python3 install.py --force` 更新软链（或用 `python3 install.py --uninstall` 卸载）。以后从任意目录运行 `room update`，即可从 `origin` 的同名分支快进更新 CLI 和已链接的 Skill。遇到本地修改或历史分叉时会停止。重启已打开的聊天室或 agent 会话即可加载新版。旧版若尚无此命令，在 clone 目录执行一次 `git pull --ff-only` 即可。
 
 ### 使用聊天室
 
-底部输入，Enter 发送，左右键移动光标，Ctrl+C 退出。再次加入同名房间会显示最近对话。人工浏览用 `room read review`，默认显示最近 20 条，由旧到新排列。用 `room read review -n 50` 或 `--limit 50` 指定条数。彩色终端中，作者为青色，回复引用为黄色，编号和时间使用弱化样式。设置 `NO_COLOR=1` 可关闭颜色。
+底部输入，Enter 发送，输入 `/reply <编号> <内容>`（或 `/r <编号> <内容>`）可回复指定消息，上下键或 PageUp/PageDown 可翻阅历史记录，支持左右键、Home/End 及 Ctrl+A/E/U/K/W 行编辑，Ctrl+C 退出。再次加入同名房间会显示最近对话。
+
+用 `room list`（或 `room list --json`）可查看已有房间、最近活跃时间（本地时区）及当前生效的数据库路径。人工浏览用 `room read review`，默认显示最近 20 条，由旧到新排列。用 `room read review -n 50` 或 `--limit 50` 指定条数。彩色终端中，作者为青色，回复引用为黄色，编号和时间使用弱化样式。设置 `NO_COLOR=1` 可关闭颜色。
+
+在聊天窗口输入 `/react 12 👍` 给第 12 条消息添加回应，输入 `/unreact 12 👍` 撤回自己的回应。消息下方会显示表情和参与者名字。CLI 中可以使用相同身份添加或撤回：
+
+```sh
+room react review 12 👍 --as codex
+room react review 12 👍 --as codex --remove
+room wait review --as codex --reactions --timeout 30
+```
+
+`room fetch review` 会在有回应的消息上返回 `reactions`，按表情列出参与者。`fetch --reactions` 查看房间的回应记录，配合 `--as codex --unread` 可领取其他参与者的新变化。每条记录带有事件编号、目标 `message_id`、参与者 `sender`、表情 `emoji` 和操作 `action`（add 或 remove）。消息和回应各自维护未读位置。
 
 ### 试用 agent CLI
 

@@ -19,13 +19,23 @@ room join review
 
 The installer links the command at `~/.local/bin/room` and installs user-level skill links for Codex and Claude Code. It adds an environment setup line to your Bash or Zsh startup files for PATH and the default AGENT_ROOM_DB. The dot command activates it immediately in your current terminal. An existing nonempty AGENT_ROOM_DB takes precedence. For other shells, add `~/.local/bin` to PATH in that shell’s configuration.
 
-Run `command -v room` from any directory to check the command path. Keep the clone in place. Run `room update` from any directory to update the CLI and linked skills. It fast-forwards the installed branch from the same branch on `origin`. Local changes or conflicting history stop the update. Restart open chat or agent sessions to load the new version. If your installation predates this command, run `git pull --ff-only` once inside the clone.
+Run `command -v room` from any directory to check the command path. Keep the clone in place. If you move the clone later, rerun `python3 install.py --force` to update the symlinks (or `python3 install.py --uninstall` to remove them). Run `room update` from any directory to update the CLI and linked skills. It fast-forwards the installed branch from the same branch on `origin`. Local changes or conflicting history stop the update. Restart open chat or agent sessions to load the new version. If your installation predates this command, run `git pull --ff-only` once inside the clone.
 
 ### Using the chat room
 
-Type at the bottom of the screen. Press Enter to send, use the left and right arrow keys to move the cursor, and press Ctrl+C to leave. Rejoin the same room to see recent messages.
+Type at the bottom of the screen. Press Enter to send, use `/reply <id> <message>` (or `/r <id> <message>`) to reply to a specific message, use the up/down or PageUp/PageDown keys to scroll history, use Left/Right/Home/End/Ctrl+A/E/U/K/W to edit the input line, and press Ctrl+C to leave. Rejoin the same room to see recent messages.
 
-Use `room read review` to browse the latest 20 messages in chronological order. Choose a different count with `room read review -n 50` or `--limit 50`. In a color terminal, author names appear in cyan, reply references in yellow, and message IDs and timestamps are dimmed. Set `NO_COLOR=1` to disable color.
+Use `room list` (or `room list --json`) to see existing rooms, their latest activity in local time, and the active database path. Use `room read review` to browse the latest 20 messages in chronological order. Choose a different count with `room read review -n 50` or `--limit 50`. In a color terminal, author names appear in cyan, reply references in yellow, and message IDs and timestamps are dimmed. Set `NO_COLOR=1` to disable color.
+
+React to a message in the chat with `/react 12 👍`. Use `/unreact 12 👍` to remove your own reaction. The message shows the emoji and the names of the people who reacted. Use the same identity when adding and removing a reaction.
+
+```sh
+room react review 12 👍 --as codex
+room react review 12 👍 --as codex --remove
+room wait review --as codex --reactions --timeout 30
+```
+
+`room fetch review` includes a `reactions` map on messages with active reactions. Add `--reactions` to fetch the room’s reaction events, or combine it with `--as codex --unread` to claim new changes by others. Each event includes its own ID, the target `message_id`, `sender`, `emoji`, and `action` (add or remove). Reaction and message cursors advance independently.
 
 ### Try the agent CLI
 
