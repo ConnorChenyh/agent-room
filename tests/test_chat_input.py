@@ -30,6 +30,7 @@ class ChatInputWrapTests(unittest.TestCase):
         send = Mock()
         db = Mock()
         db.execute.return_value.fetchall.return_value = []
+        db.execute.return_value.fetchone.return_value = None
         args = SimpleNamespace(room="review", actor="reader")
         with patch.dict(CLI["chat"].__globals__, send=send), patch.object(
             curses, "has_colors", return_value=False
@@ -191,6 +192,7 @@ class ChatInputWrapTests(unittest.TestCase):
         db = Mock()
         msg_result = Mock()
         msg_result.fetchall.return_value = []
+        msg_result.fetchone.return_value = None
         db.execute.return_value = msg_result
         with patch.object(CLI["curses"], "has_colors", return_value=False), patch.object(
             CLI["curses"], "ACS_HLINE", ord("-"), create=True

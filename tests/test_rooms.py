@@ -5,6 +5,7 @@ import runpy
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -26,6 +27,28 @@ class RoomTests(unittest.TestCase):
         result = subprocess.run([str(ROOM), *args], input="", text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return result.stdout if success else result.stderr
+
+    def test_pinned_todos_follow_summary_and_viewport(self):
+        self.cli("send", "demo", "--as", "reader", "hello")
+        args = SimpleNamespace(room="demo", actor="reader")
+        history = CLI["ChatHistory"](self.db, args)
+
+        def visible(height=15, scroll=0):
+            lines, _ = history.visible(24, height, scroll)
+            self.assertLessEqual(len(lines), height)
+            return ["".join(text for text, _ in line) for line in lines]
+
+        initial = visible()
+        note = "- [x] done\n- [ ] first\n- [ ] second\n- [ ] third\n- [ ] fourth\n```\n- [ ] example\n```"
+        self.cli("summary", "demo", "--as", "reader", "--set", note)
+        self.assertEqual(visible()[:3], ["Todo · first", "Todo · second", "Todo · third"])
+        self.assertTrue(visible()[3].startswith("+1 more"))
+        self.assertEqual(visible(3, 2)[0], "Todo: 4 open")
+        history.show_todos = False
+        self.assertEqual(visible(), initial)
+        history.show_todos = True
+        self.cli("summary", "demo", "--as", "reader", "--set", "- [x] finished")
+        self.assertEqual(visible(), initial)
 
     def test_status_reports_are_separate_from_messages(self):
         self.cli("send", "demo", "--as", "reader", "start")

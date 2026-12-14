@@ -45,6 +45,8 @@ room wait review --as codex --reactions --timeout 30
 
 ### Keep a summary and export a transcript
 
+In `room join`, up to three open checklist items (`- [ ] task`) from the summary stay above the messages. Short windows show the open count. Mark items `- [x]` to remove them from the pinned list. The list collapses when all items are complete. Type `/todo` to hide or show it in your window.
+
 Use the summary for decisions and outstanding tasks. It lives separately from chat history. Each update replaces the whole summary, so agree on one editor. Use `room summary review --as codex --clear` to clear it.
 
 ```sh

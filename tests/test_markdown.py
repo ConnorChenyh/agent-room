@@ -157,7 +157,8 @@ class MarkdownRenderTests(unittest.TestCase):
         ]
         reports = Mock()
         reports.fetchall.return_value = []
-        db.execute.side_effect = [msg_result, [], reports]
+        reports.fetchone.return_value = None
+        db.execute.side_effect = [msg_result, [], reports, reports]
         with patch.object(CLI["curses"], "has_colors", return_value=False), patch.object(
             CLI["curses"], "ACS_HLINE", ord("-"), create=True
         ), self.assertRaises(KeyboardInterrupt):
@@ -204,7 +205,8 @@ class MarkdownRenderTests(unittest.TestCase):
         msg_result.fetchall.return_value = list(reversed(rows))
         reports = Mock()
         reports.fetchall.return_value = []
-        db.execute.side_effect = [msg_result, [], reports]
+        reports.fetchone.return_value = None
+        db.execute.side_effect = [msg_result, [], reports, reports]
         with patch.object(CLI["curses"], "has_colors", return_value=False), patch.object(
             CLI["curses"], "ACS_HLINE", ord("-"), create=True
         ), self.assertRaises(KeyboardInterrupt):

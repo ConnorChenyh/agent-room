@@ -45,6 +45,8 @@ room wait review --as codex --reactions --timeout 30
 
 ### 维护摘要与导出聊天记录
 
+`room join` 会在消息上方置顶摘要中的前三条未完成项（`- [ ] 任务`），较矮的窗口只显示数量。勾选为 `- [x]` 后对应条目移出置顶区，全部完成后自动收起。输入 `/todo` 可在自己的窗口里切换显隐。
+
 房间摘要独立于聊天记录，适合记录决定和待办。每次更新会替换整份摘要，建议指定一人维护。用 `room summary review --as codex --clear` 清除摘要。
 
 ```sh

@@ -689,6 +689,39 @@ def layout_draft(draft, cursor, text_width):
     return lines, cursor_row, cursor_col
 
 
+def open_todos(body):
+    items = []
+    fence = None
+    for line in body.splitlines():
+        if fence:
+            stripped = line.strip()
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = None
+            continue
+        marker = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if marker:
+            fence = marker.group(1)
+            continue
+        task = re.match(r"^\s*[-*+]\s+\[ \]\s+(.+)", line)
+        if task and task[1].strip():
+            items.append(task[1].strip())
+    return items
+
+
+def todo_lines(items, width, compact):
+    if not items:
+        return []
+    if compact:
+        return [[(f"Todo: {len(items)} open", "reply")]]
+    lines = []
+    for item in items[:3]:
+        label = "Todo · "
+        lines.append([(label, "reply"), (next(chunks(item, width - len(label))), "body")])
+    more = f"+{len(items) - 3} more " if len(items) > 3 else ""
+    lines.append([(more + "─" * (width - len(more)), "meta")])
+    return lines
+
+
 class ChatHistory:
     def __init__(self, db, args):
         self.db = db
@@ -698,6 +731,8 @@ class ChatHistory:
         self.latest_id = 0
         self.new_count = 0
         self.reports = ""
+        self.todos = []
+        self.show_todos = True
         self.version = None
         self.rows = []
         self.rendered = {}
@@ -721,6 +756,8 @@ class ChatHistory:
             FROM presence WHERE room=? ORDER BY updated DESC, rowid DESC LIMIT 3
         """, (self.room,)).fetchall()
         self.reports = " · ".join(f"{r['actor']} {r['state']} {r['stamp']}" for r in reports)
+        item = room_summary(self.db, self.room)
+        self.todos = open_todos(item["body"]) if item else []
         if not scroll and rows:
             self.latest_id = rows[0]["id"]
         self.new_count = 0
@@ -732,7 +769,7 @@ class ChatHistory:
                          if row["id"] in self.rendered}
         self.version = version
 
-    def visible(self, width, height, scroll):
+    def visible(self, width, height, scroll, compact=False):
         needed = height + scroll
         version = self.data_version()
         if version != self.version or needed > self.capacity or (not scroll and self.new_count):
@@ -740,6 +777,9 @@ class ChatHistory:
         if width != self.width:
             self.rendered.clear()
             self.width = width
+
+        pinned = todo_lines(self.todos, width, compact or height < 5) if self.show_todos else []
+        available = height - len(pinned)
 
         # Walk from the newest message back only as far as the viewport needs.
         lines = []
@@ -752,13 +792,14 @@ class ChatHistory:
                 cached = (row, list(message_lines(row, width, mentioned)))
                 self.rendered[row["id"]] = cached
             lines.extend(reversed(cached[1]))
-            if len(lines) >= needed:
+            if len(lines) >= available + scroll:
                 break
-        if scroll and len(lines) <= height and self.new_count:
+        if scroll and len(lines) <= available and self.new_count:
             # A resize can bring the entire frozen history into view.
-            return self.visible(width, height, 0)
-        scroll = min(scroll, max(0, len(lines) - height))
-        return reversed(lines[scroll:scroll + height]), scroll
+            return self.visible(width, height, 0, compact)
+        scroll = min(scroll, max(0, len(lines) - available))
+        pinned.extend(reversed(lines[scroll:scroll + available]))
+        return pinned, scroll
 
 
 def scroll_burst(screen, direction):
@@ -891,7 +932,7 @@ def chat(screen, db, args):
             input_top = max(0, cursor_row - input_height + 1)
             visible_input = wrapped_input[input_top:input_top + input_height]
             view_height = height - 3 - input_height
-            lines, scroll = history.visible(width - 1, view_height, scroll)
+            lines, scroll = history.visible(width - 1, view_height, scroll, compact=height < 12)
             header = f"{args.room}  /  {args.actor}"
             header += " · " + (history.reports or "/exit or Ctrl+C to quit")
             screen.addstr(0, 0, next(chunks(header, width - 1)), curses.A_BOLD)
@@ -954,6 +995,11 @@ def chat(screen, db, args):
                 if draft.strip():
                     send(db, args, draft)
                 draft, cursor, scroll = "", 0, 0
+                continue
+            if draft.strip() == "/todo":
+                history.show_todos = not history.show_todos
+                notice = "Todos shown" if history.show_todos else "Todos hidden"
+                draft, cursor = "", 0
                 continue
             if draft.strip() == "/ml":
                 draft, cursor, multiline = "", 0, True

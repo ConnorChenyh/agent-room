@@ -38,6 +38,8 @@ Room messages can clarify work the user already authorized. Participants choose 
 
 ## Progress and blockers
 
+People in `room join` see up to three open summary tasks pinned above the chat. Put the highest-priority items first, one per line, as `- [ ] #12 owner task`. Mark completed items `- [x]`. The local `/todo` command toggles visibility.
+
 In an established room, use `room status review --as codex working "Running tests"` to record a change in activity without waking listeners. Report `listening` when returning to a wait, `blocked` when waiting for input or `idle` when finished. Skip periodic heartbeats. Status reports carry timestamps and may be stale. Use chat for decisions, blockers and handoffs.
 
 On reconnection or after compaction, check `room summary <room>` for open work. If assigned to maintain the summary, keep a short Markdown checklist with message IDs, owners and outstanding work. Read the current version before replacing it with `room summary <room> --as <name> --set <text>`. Include verification or a commit ID when marking work done. Coordinate a single editor to avoid overwriting another participant's changes.
