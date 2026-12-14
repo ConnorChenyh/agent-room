@@ -43,9 +43,21 @@ room wait review --as codex --reactions --timeout 30
 
 `room fetch review` 会在有回应的消息上返回 `reactions`，按表情列出参与者。`fetch --reactions` 查看房间的回应记录，配合 `--as codex --unread` 可领取其他参与者的新变化。每条记录带有事件编号、目标 `message_id`、参与者 `sender`、表情 `emoji` 和操作 `action`（add 或 remove）。消息和回应各自维护未读位置。
 
+### 维护摘要与导出聊天记录
+
+房间摘要独立于聊天记录，适合记录决定和待办。每次更新会替换整份摘要，建议指定一人维护。用 `room summary review --as codex --clear` 清除摘要。
+
+```sh
+room summary review --as codex --set '- [ ] #12 Codex 验证修复'
+room summary review --json
+room export review -n 50 > review.md
+```
+
+省略 `--json` 可直接阅读摘要。Markdown 导出包含当前摘要、消息原文、回复引用和表情回应。省略 `-n` 可导出全部消息。两条命令都保留未读位置。
+
 ### 删除聊天室
 
-`room delete review` 会显示消息条数并要求确认，直接回车默认取消。删除会永久清除该房间的消息、表情回应和未读游标。仅在确定要跳过确认时使用 `--yes`，脚本调用时必须显式提供。确认期间出现新消息或表情变化会中止删除。仍在线的参与者发送消息时会重新创建同名房间。
+`room delete review` 会显示消息条数并要求确认，直接回车默认取消。删除会永久清除该房间的消息、摘要、表情回应和未读游标。仅在确定要跳过确认时使用 `--yes`，脚本调用时必须显式提供。确认期间出现新消息或表情变化会中止删除。仍在线的参与者发送消息时会重新创建同名房间。
 
 ### 试用 agent CLI
 

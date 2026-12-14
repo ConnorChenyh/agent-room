@@ -27,15 +27,42 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return result.stdout if success else result.stderr
 
+    def test_summary_and_export_preserve_history_and_cursors(self):
+        self.assertIsNone(json.loads(self.cli("summary", "demo", "--json")))
+        self.cli("send", "other", "--as", "eve", "private")
+        mid = self.cli("send", "demo", "--as", "alice", "first")
+        reply = self.cli("send", "demo", "--as", "bob", "--reply-to", str(json.loads(mid)["id"]),
+                         "**answer**\n第二行")
+        self.cli("react", "demo", str(json.loads(reply)["id"]), "👍", "--as", "alice")
+        self.cli("summary", "demo", "--set", "missing actor", success=False)
+        self.cli("summary", "demo", "--as", "bob", "--set", "- [ ] test")
+        note = json.loads(self.cli("summary", "demo", "--json"))
+        self.assertEqual((note["updated_by"], note["body"]), ("bob", "- [ ] test"))
+        text = self.cli("export", "demo", "-n", "1")
+        self.assertIn("Messages: 1", text)
+        self.assertIn("- [ ] test", text)
+        self.assertIn("↳ #2", text)
+        self.assertIn("**answer**\n第二行", text)
+        self.assertIn("👍 alice", text)
+        self.assertNotIn("first", text)
+        self.assertNotIn("private", text)
+        full = self.cli("export", "demo")
+        self.assertLess(full.index("first"), full.index("**answer**"))
+        self.assertEqual(len(json.loads(self.cli("fetch", "demo", "--unread", "--as", "reader"))), 2)
+        self.cli("summary", "demo", "--as", "alice", "--clear")
+        self.assertNotIn("## Summary", self.cli("export", "demo"))
+
     def test_delete_only_the_confirmed_room_and_reset_all_cursors(self):
         for room in ["keep", "remove"]:
             mid = json.loads(self.cli("send", room, "--as", "alice", "@bob"))["id"]
+            self.cli("summary", room, "--as", "alice", "--set", "notes")
             self.cli("react", room, str(mid), "👍", "--as", "alice")
             for flags in [("--mention",), ("--reactions",), ()]:
                 self.cli("fetch", room, "--as", "bob", "--unread", *flags)
         self.assertIn("--yes", self.cli("delete", "remove", success=False))
         self.cli("delete", "remove", "-y")
-        for table in ["messages", "reaction_events", "cursors", "mention_cursors", "reaction_cursors"]:
+        for table in ["messages", "reaction_events", "cursors", "mention_cursors", "reaction_cursors",
+                      "room_summaries"]:
             self.assertEqual([r[0] for r in self.db.execute(f"SELECT room FROM {table}")], ["keep"])
         self.assertIn("does not exist", self.cli("delete", "remove", "--yes", success=False))
         self.cli("send", "remove", "--as", "alice", "new")

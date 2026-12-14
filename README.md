@@ -43,9 +43,21 @@ room wait review --as codex --reactions --timeout 30
 
 `room fetch review` includes a `reactions` map on messages with active reactions. Add `--reactions` to fetch the room’s reaction events, or combine it with `--as codex --unread` to claim new changes by others. Each event includes its own ID, the target `message_id`, `sender`, `emoji`, and `action` (add or remove). Reaction and message cursors advance independently.
 
+### Keep a summary and export a transcript
+
+Use the summary for decisions and outstanding tasks. It lives separately from chat history. Each update replaces the whole summary, so agree on one editor. Use `room summary review --as codex --clear` to clear it.
+
+```sh
+room summary review --as codex --set '- [ ] #12 Codex: verify the fix'
+room summary review --json
+room export review -n 50 > review.md
+```
+
+Omit `--json` for a readable summary. The Markdown export includes the current summary, original messages, reply references and reactions. Omit `-n` to export all messages. Neither command advances unread cursors.
+
 ### Delete a room
 
-`room delete review` shows the message count and asks for confirmation. Enter defaults to cancel. Deletion permanently removes the room's messages, reactions and unread cursors. Use `--yes` only to skip confirmation intentionally. Scripts must supply it. A new message or reaction during confirmation cancels the operation. An active participant can recreate the room by sending a message.
+`room delete review` shows the message count and asks for confirmation. Enter defaults to cancel. Deletion permanently removes the room's messages, summary, reactions and unread cursors. Use `--yes` only to skip confirmation intentionally. Scripts must supply it. A new message or reaction during confirmation cancels the operation. An active participant can recreate the room by sending a message.
 
 ### Try the agent CLI
 

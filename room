@@ -51,6 +51,10 @@ def connect():
         CREATE TABLE IF NOT EXISTS mention_cursors (
             room TEXT, actor TEXT, last_id INTEGER, PRIMARY KEY(room, actor)
         );
+        CREATE TABLE IF NOT EXISTS room_summaries (
+            room TEXT PRIMARY KEY, body TEXT NOT NULL, updated_by TEXT NOT NULL,
+            updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
     """)
     return db
 
@@ -507,12 +511,67 @@ def print_history(rows):
         print("No messages yet.")
 
 
+def room_summary(db, room):
+    row = db.execute("SELECT * FROM room_summaries WHERE room=?", (room,)).fetchone()
+    return dict(row) if row else None
+
+
+def summary(db, args):
+    if args.text is not None or args.clear:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM messages WHERE room=? LIMIT 1", (args.room,)).fetchone():
+                raise ValueError(f"Room {args.room!r} does not exist.")
+            if args.clear:
+                db.execute("DELETE FROM room_summaries WHERE room=?", (args.room,))
+            else:
+                db.execute("INSERT OR REPLACE INTO room_summaries(room,body,updated_by) VALUES(?,?,?)",
+                           (args.room, args.text, args.actor))
+    item = room_summary(db, args.room)
+    if args.json:
+        print(json.dumps(item, ensure_ascii=False))
+    elif item:
+        print(item["body"])
+        print(f"\nUpdated by {item['updated_by']} at {format_time(item['updated'])}")
+    else:
+        print("No summary yet.")
+
+
+def history_rows(db, room, limit, reactions=False):
+    table = "reaction_events" if reactions else "messages"
+    if limit is None:
+        return db.execute(f"SELECT * FROM {table} WHERE room=? ORDER BY id", (room,))
+    rows = db.execute(f"SELECT * FROM {table} WHERE room=? ORDER BY id DESC LIMIT ?",
+                      (room, limit)).fetchall()
+    return reversed(rows)
+
+
+def export_room(db, args):
+    with db:
+        db.execute("BEGIN")
+        item = room_summary(db, args.room)
+        messages = with_reactions(db, args.room, history_rows(db, args.room, args.limit))
+    print(f"# {args.room}\n")
+    print(f"Exported {datetime.now().astimezone():%Y-%m-%d %H:%M:%S %Z} · Messages: {len(messages)}")
+    if item:
+        print(f"\n## Summary\n\n{item['body']}")
+    for message in messages:
+        fields = [f"#{message['id']}", message["sender"]]
+        if message["reply_to"] is not None:
+            fields.append(f"↳ #{message['reply_to']}")
+        fields.append(format_time(message["created"]))
+        print(f"\n## {' · '.join(fields)}\n\n{message['body']}")
+        for emoji, names in message.get("reactions", {}).items():
+            print(f"\n{emoji} {', '.join(names)}")
+
+
 def delete_room(db, room, confirmed):
     def snapshot():
         return db.execute("""
-            SELECT COUNT(*), MAX(id), (SELECT MAX(id) FROM reaction_events WHERE room=?)
+            SELECT COUNT(*), MAX(id), (SELECT MAX(id) FROM reaction_events WHERE room=?),
+                   (SELECT rowid FROM room_summaries WHERE room=?)
             FROM messages WHERE room=?
-        """, (room, room)).fetchone()
+        """, (room, room, room)).fetchone()
 
     before = snapshot()
     if not before[0]:
@@ -528,7 +587,8 @@ def delete_room(db, room, confirmed):
         db.execute("BEGIN IMMEDIATE")
         if snapshot() != before:
             raise ValueError("Room changed during confirmation. Review it and try again.")
-        for table in ("reaction_events", "reaction_cursors", "mention_cursors", "cursors", "messages"):
+        for table in ("reaction_events", "reaction_cursors", "mention_cursors", "cursors",
+                      "room_summaries", "messages"):
             db.execute(f"DELETE FROM {table} WHERE room=?", (room,))
     print(f"Deleted room {room!r}.")
 
@@ -970,6 +1030,16 @@ def parse_args():
     delete = subs.add_parser("delete", help="Permanently delete a room and its history")
     delete.add_argument("room", help="Room name")
     delete.add_argument("-y", "--yes", action="store_true", help="Skip interactive confirmation")
+    export = subs.add_parser("export", help="Write a Markdown transcript to standard output")
+    export.add_argument("room", help="Room name")
+    export.add_argument("-n", "--limit", type=positive_integer, metavar="N", help="Export only the latest N messages")
+    notes = subs.add_parser("summary", help="Read or update the room summary")
+    notes.add_argument("room", help="Room name")
+    notes.add_argument("--as", dest="actor", metavar="NAME", help="Participant updating the summary")
+    notes.add_argument("--json", action="store_true", help="Output the summary as JSON")
+    edit = notes.add_mutually_exclusive_group()
+    edit.add_argument("--set", dest="text", metavar="TEXT", help="Replace the summary")
+    edit.add_argument("--clear", action="store_true", help="Clear the summary")
     commands = {
         "join": "Open the interactive chat for people (agents: use fetch, wait or send)",
         "send": "Send a message or reply",
@@ -1014,6 +1084,11 @@ def parse_args():
                                   help="Maximum seconds to wait (default: 30)")
             duration.add_argument("--forever", action="store_true", help="Wait until unread items arrive")
     args = parser.parse_args()
+    if args.command == "summary":
+        if (args.text is not None or args.clear) and not args.actor:
+            parser.error("Updating a summary requires --as")
+        if args.text is not None and not args.text.strip():
+            parser.error("Use --clear to remove a summary")
     if args.command in ("join", "fetch") and args.actor is None:
         args.actor = getpass.getuser()
     if args.command == "wait" and (not math.isfinite(args.timeout) or args.timeout < 0):
@@ -1034,6 +1109,12 @@ def main():
         update()
         return
     db = connect()
+    if args.command == "summary":
+        summary(db, args)
+        return
+    if args.command == "export":
+        export_room(db, args)
+        return
     if args.command == "delete":
         delete_room(db, args.room, args.yes)
         return
@@ -1041,9 +1122,7 @@ def main():
         list_rooms(db, as_json=args.json)
         return
     if args.command == "read":
-        rows = db.execute("SELECT * FROM messages WHERE room=? ORDER BY id DESC LIMIT ?",
-                          (args.room, args.limit)).fetchall()
-        print_history(with_reactions(db, args.room, reversed(rows)))
+        print_history(with_reactions(db, args.room, history_rows(db, args.room, args.limit)))
         return
     if args.command == "join":
         curses.wrapper(terminal_chat, db, args)
@@ -1077,17 +1156,8 @@ def main():
             f"SELECT * FROM messages WHERE room=? AND id IN ({placeholders}) ORDER BY id",
             (args.room, *unique_ids),
         ).fetchall()
-    elif args.limit is not None:
-        table = "reaction_events" if args.reactions else "messages"
-        rows = db.execute(
-            f"SELECT * FROM {table} WHERE room=? ORDER BY id DESC LIMIT ?",
-            (args.room, args.limit),
-        ).fetchall()
-        rows = list(reversed(rows))
-    elif args.reactions:
-        rows = db.execute("SELECT * FROM reaction_events WHERE room=? ORDER BY id", (args.room,))
     else:
-        rows = db.execute("SELECT * FROM messages WHERE room=? ORDER BY id", (args.room,))
+        rows = history_rows(db, args.room, args.limit, args.reactions)
     if not args.reactions:
         rows = with_reactions(db, args.room, rows)
     print(json.dumps([dict(row) for row in rows], ensure_ascii=False))
