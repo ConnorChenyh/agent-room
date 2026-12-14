@@ -50,6 +50,19 @@ class RoomTests(unittest.TestCase):
         self.cli("summary", "demo", "--as", "reader", "--set", "- [x] finished")
         self.assertEqual(visible(), initial)
 
+    def test_todo_continues_after_the_first_wrapped_line(self):
+        task = "#191 codex Show pinned open `- [ ]` to-do items from summary at top of `room join` (with `/todo` toggle)"
+        lines = CLI["todo_lines"]([task], 89, 5)
+        text = ["".join(value for value, _ in line) for line in lines]
+        self.assertTrue(text[1].startswith("       "))
+        self.assertIn("toggle)", text[1])
+        narrow = CLI["todo_lines"](["中文👩🏽‍💻" * 30, "next"], 24, 3)
+        self.assertEqual(len(narrow), 4)
+        self.assertIn("… +1 more room summary", narrow[-1][0][0])
+        for line in narrow:
+            self.assertLessEqual(sum(CLI["cells"](group) for part, _ in line
+                                     for group in CLI["clusters"](part)), 24)
+
     def test_status_reports_are_separate_from_messages(self):
         self.cli("send", "demo", "--as", "reader", "start")
         self.cli("status", "demo", "working", success=False)

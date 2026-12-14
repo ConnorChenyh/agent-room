@@ -708,16 +708,31 @@ def open_todos(body):
     return items
 
 
-def todo_lines(items, width, compact):
+def todo_lines(items, width, max_rows):
     if not items:
         return []
-    if compact:
+    if not max_rows:
         return [[(f"Todo: {len(items)} open", "reply")]]
     lines = []
+    label = "Todo · "
+    first = [(label, "reply")]
+    continuation = [(" " * len(label), "body")]
+    shown = 0
+    truncated = False
     for item in items[:3]:
-        label = "Todo · "
-        lines.append([(label, "reply"), (next(chunks(item, width - len(label))), "body")])
-    more = f"+{len(items) - 3} more " if len(items) > 3 else ""
+        if len(lines) == max_rows:
+            break
+        shown += 1
+        for line in wrap_styled(parse_inline(item), width, first, continuation):
+            if len(lines) == max_rows:
+                truncated = True
+                break
+            lines.append(line)
+    more = "… " if truncated else ""
+    if shown < len(items):
+        more += f"+{len(items) - shown} more "
+    if more and len(more) + len("room summary ") <= width:
+        more += "room summary "
     lines.append([(more + "─" * (width - len(more)), "meta")])
     return lines
 
@@ -733,6 +748,7 @@ class ChatHistory:
         self.reports = ""
         self.todos = []
         self.show_todos = True
+        self.todo_layout = None
         self.version = None
         self.rows = []
         self.rendered = {}
@@ -778,7 +794,12 @@ class ChatHistory:
             self.rendered.clear()
             self.width = width
 
-        pinned = todo_lines(self.todos, width, compact or height < 5) if self.show_todos else []
+        max_rows = 0 if compact or height < 5 else min(8, max(3, height // 2))
+        layout = (self.todos, width, max_rows)
+        if layout != self.todo_layout:
+            self.pinned = todo_lines(*layout)
+            self.todo_layout = layout
+        pinned = self.pinned.copy() if self.show_todos else []
         available = height - len(pinned)
 
         # Walk from the newest message back only as far as the viewport needs.
