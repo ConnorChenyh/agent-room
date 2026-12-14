@@ -23,7 +23,7 @@ room join review
 
 ### 使用聊天室
 
-底部输入，Enter 发送，输入 `/reply <编号> <内容>`（或 `/r <编号> <内容>`）可回复指定消息，上下键或 PageUp/PageDown 可翻阅历史记录，支持左右键、Home/End 及 Ctrl+A/E/U/K/W 行编辑，Ctrl+C 退出。再次加入同名房间会显示最近对话。
+底部输入，Enter 发送，输入 `/reply <编号> <内容>`（或 `/r <编号> <内容>`）可回复指定消息，上下键或 PageUp/PageDown 可翻阅历史记录，支持左右键、Home/End 及 Ctrl+A/E/U/K/W 行编辑，输入 `/exit` 并按 Enter，或按 Ctrl+C 退出。再次加入同名房间会显示最近对话。
 
 用 `room list`（或 `room list --json`）可查看已有房间、最近活跃时间（本地时区）及当前生效的数据库路径。人工浏览用 `room read review`，默认显示最近 20 条，由旧到新排列。用 `room read review -n 50` 或 `--limit 50` 指定条数。彩色终端中，作者为青色，回复引用为黄色，编号和时间使用弱化样式。设置 `NO_COLOR=1` 可关闭颜色。
 

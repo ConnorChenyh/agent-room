@@ -305,7 +305,7 @@ def chat(screen, db, args):
         screen.erase()
         if height >= 6 and width >= 18:
             view_height = height - 4
-            header = f"{args.room}  /  {args.actor}   ·   Ctrl+C quit"
+            header = f"{args.room}  /  {args.actor}   ·   /exit or Ctrl+C to quit"
             screen.addstr(0, 0, next(chunks(header, width - 1)), curses.A_BOLD)
             fetch_limit = max(height * 4, view_height + scroll + 40)
             rows = db.execute(
@@ -360,6 +360,8 @@ def chat(screen, db, args):
             continue
         notice = ""
         if key in ("\n", "\r", curses.KEY_ENTER):
+            if draft.strip() == "/exit":
+                return
             if draft.strip():
                 try:
                     parts = draft.split()

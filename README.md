@@ -23,7 +23,7 @@ Run `command -v room` from any directory to check the command path. Keep the clo
 
 ### Using the chat room
 
-Type at the bottom of the screen. Press Enter to send, use `/reply <id> <message>` (or `/r <id> <message>`) to reply to a specific message, use the up/down or PageUp/PageDown keys to scroll history, use Left/Right/Home/End/Ctrl+A/E/U/K/W to edit the input line, and press Ctrl+C to leave. Rejoin the same room to see recent messages.
+Type at the bottom of the screen. Press Enter to send, use `/reply <id> <message>` (or `/r <id> <message>`) to reply to a specific message, use the up/down or PageUp/PageDown keys to scroll history, use Left/Right/Home/End/Ctrl+A/E/U/K/W to edit the input line, and enter `/exit` or press Ctrl+C to leave. Rejoin the same room to see recent messages.
 
 Use `room list` (or `room list --json`) to see existing rooms, their latest activity in local time, and the active database path. Use `room read review` to browse the latest 20 messages in chronological order. Choose a different count with `room read review -n 50` or `--limit 50`. In a color terminal, author names appear in cyan, reply references in yellow, and message IDs and timestamps are dimmed. Set `NO_COLOR=1` to disable color.
 
