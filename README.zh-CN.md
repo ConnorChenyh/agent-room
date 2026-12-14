@@ -27,6 +27,8 @@ room join review
 
 长草稿会自动折行。上翻时，新消息会计入底栏提示，当前阅读位置保持固定。按 Esc、滚回底部或发送消息后，窗口恢复跟随最新消息。
 
+支持括号粘贴（Bracketed Paste）的终端会将多行粘贴内容保留在草稿里，按 Enter 才发送。支持发送 Esc + Enter 序列的终端可用 Alt+Enter 插入换行。其他终端可先输入 `/ml` 并回车，再粘贴内容。多行模式下 Enter 换行，在末尾单独一行输入 `/send` 或 `/cancel` 并回车即可发送或取消。
+
 `join` 和 `read` 都支持 Markdown 渲染，消息间以虚线分隔。`fetch` 和 `wait` 返回的 JSON 保留消息原文。
 
 用 `room list`（或 `room list --json`）可查看已有房间、最近活跃时间（本地时区）及当前生效的数据库路径。人工浏览用 `room read review`，默认显示最近 20 条，由旧到新排列。用 `room read review -n 50` 或 `--limit 50` 指定条数。彩色终端中，作者为青色，回复引用为黄色，编号和时间使用弱化样式。设置 `NO_COLOR=1` 可关闭颜色。

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+from collections import deque
 import curses
 from datetime import datetime, timezone
 import getpass
@@ -575,6 +576,14 @@ def layout_draft(draft, cursor, text_width):
     cursor_col = 0
     cursor_found = False
     for group in clusters(draft):
+        if group == "\n":
+            if offset == cursor:
+                cursor_row, cursor_col = len(lines) - 1, used
+                cursor_found = True
+            lines.append("")
+            used = 0
+            offset += 1
+            continue
         size = cells(group)
         if used + size > text_width and lines[-1]:
             lines.append("")
@@ -679,6 +688,63 @@ def scroll_burst(screen, direction):
         screen.timeout(200)
 
 
+def escape_input(screen, pending):
+    """Distinguish Esc, Alt+Enter, and a bracketed paste without losing typeahead."""
+    prefix = []
+    screen.timeout(30)
+    try:
+        for expected in "[200~":
+            try:
+                key = screen.get_wch()
+            except curses.error:
+                pending.extend(prefix)
+                return None, False
+            if not prefix and key in ("\r", "\n", curses.KEY_ENTER):
+                return "\n", False
+            prefix.append(key)
+            if key != expected:
+                pending.extend(prefix)
+                return None, False
+    finally:
+        screen.timeout(200)
+
+    # Read literal paste data in one go, including newlines and command-like text.
+    end = "\x1b[201~"
+    chars = []
+    interrupted = False
+    screen.keypad(False)
+    screen.timeout(2000)
+    try:
+        while True:
+            try:
+                key = screen.get_wch()
+            except curses.error:
+                interrupted = True
+                break
+            if isinstance(key, str):
+                chars.append(key)
+                if key == "~" and "".join(chars[-len(end):]) == end:
+                    del chars[-len(end):]
+                    break
+    finally:
+        screen.timeout(200)
+        screen.keypad(True)
+    value = "".join(chars).replace("\r\n", "\n").replace("\r", "\n")
+    text = "".join(ch for ch in value.expandtabs(4) if ch.isprintable() or ch in "\n\u200d")
+    return text, interrupted
+
+
+def terminal_chat(screen, db, args):
+    # Preserve CRLF pairs until the paste handler normalizes them.
+    curses.nonl()
+    try:
+        print("\x1b[?2004h", end="", flush=True)
+        chat(screen, db, args)
+    finally:
+        curses.nl()
+        print("\x1b[?2004l", end="", flush=True)
+
+
 def chat(screen, db, args):
     italic = getattr(curses, "A_ITALIC", curses.A_UNDERLINE)
     styles = {
@@ -720,7 +786,8 @@ def chat(screen, db, args):
     screen.timeout(200)
     draft, cursor, scroll = "", 0, 0
     history = ChatHistory(db, args)
-    pending_key = None
+    pending = deque()
+    multiline = False
     notice = ""
     while True:
         height, width = screen.getmaxyx()
@@ -753,13 +820,16 @@ def chat(screen, db, args):
                 status = f"↓ {new_count} new" if new_count else "↑ history"
                 hint = f"{status} · Esc bottom · /exit quit"
                 hint_style = styles["meta"]
+            elif multiline:
+                hint = "/send · /cancel · Enter newline"
+                hint_style = styles["reply"]
             else:
-                hint = "/exit quit · Enter send · /reply <id> <msg> · /react or /unreact <id> <emoji> · ↑/↓ scroll"
+                hint = "/exit quit · Enter send · Alt+Enter newline · /ml · /reply <id> <msg> · /react or /unreact <id> <emoji> · ↑/↓ scroll"
                 hint_style = styles["meta"]
             screen.addstr(height - 1, 0, next(chunks(hint, width - 1)), hint_style)
             screen.move(input_y + (cursor_row - input_top), 2 + cursor_col)
         screen.refresh()
-        key, pending_key = pending_key, None
+        key = pending.popleft() if pending else None
         while key is None:
             try:
                 key = screen.get_wch()
@@ -770,6 +840,23 @@ def chat(screen, db, args):
             continue
         notice = ""
         if key in ("\n", "\r", curses.KEY_ENTER):
+            if multiline:
+                body, _, command = draft.rpartition("\n")
+                if cursor == len(draft) and command == "/cancel":
+                    draft, cursor, multiline = "", 0, False
+                    continue
+                if cursor != len(draft) or command != "/send":
+                    draft = draft[:cursor] + "\n" + draft[cursor:]
+                    cursor += 1
+                    continue
+                draft, cursor, multiline = body, len(body), False
+                if draft.strip():
+                    send(db, args, draft)
+                draft, cursor, scroll = "", 0, 0
+                continue
+            if draft.strip() == "/ml":
+                draft, cursor, multiline = "", 0, True
+                continue
             if draft.strip() == "/exit":
                 return
             if draft.strip():
@@ -814,9 +901,19 @@ def chat(screen, db, args):
             draft = draft[:cut] + draft[cursor:]
             cursor = cut
         elif key == "\x1b":
-            scroll = 0
+            text, interrupted = escape_input(screen, pending)
+            if text is None:
+                scroll = 0
+            else:
+                draft = draft[:cursor] + text + draft[cursor:]
+                cursor += len(text)
+                if interrupted:
+                    multiline = True
+                    notice = "Paste interrupted · /send or /cancel on a new line"
         elif key in (curses.KEY_UP, curses.KEY_DOWN):
             direction, count, pending_key = scroll_burst(screen, key)
+            if pending_key is not None:
+                pending.append(pending_key)
             scroll = max(0, scroll + (count if direction == curses.KEY_UP else -count))
         elif key == curses.KEY_PPAGE:
             scroll += max(1, height - 5)
@@ -931,7 +1028,7 @@ def main():
         print_history(with_reactions(db, args.room, reversed(rows)))
         return
     if args.command == "join":
-        curses.wrapper(chat, db, args)
+        curses.wrapper(terminal_chat, db, args)
         return
     if args.command == "react":
         changed = react(db, args, args.message_id, args.emoji, args.remove)

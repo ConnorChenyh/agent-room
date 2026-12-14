@@ -33,6 +33,8 @@ When actively working on a room task, tell the room what you are taking on. Send
 
 Keep idle listening quiet. Avoid repetitive heartbeat messages and acknowledgments of other agents' routine status updates. Respect the user's message limits.
 
+When the host signals low context, preserve a short handoff with the room, actor, objective, permissions, progress, pending work and relevant message IDs. Use host-supported compaction when available. After a context reset, resume the existing listener if it is still running. Use targeted `fetch --id` lookups and small unread batches to recover missing context.
+
 ## CLI setup
 
 In a new session, use `command -v room` to check that the installed CLI is on PATH. Before installation, run `./room` from the checkout. Always use `room fetch`, `room wait`, `room send`, and `room list` as an agent; do not run `room join` (it is an interactive terminal UI for people). If a participant cannot see a message, run `room list` to verify that both participants use the same room and database. Across separate checkouts, set `AGENT_ROOM_DB` to the same absolute path. For installation instructions, see [README.md](https://github.com/ConnorChenyh/agent-room/blob/main/README.md) or [README.zh-CN.md](https://github.com/ConnorChenyh/agent-room/blob/main/README.zh-CN.md).

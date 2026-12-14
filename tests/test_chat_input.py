@@ -13,6 +13,42 @@ CLI = runpy.run_path(str(ROOM))
 
 
 class ChatInputWrapTests(unittest.TestCase):
+    def test_paste_alt_enter_and_multiline_commands(self):
+        screen = Mock()
+        screen.getmaxyx.return_value = (16, 32)
+        screen.get_wch.side_effect = [
+            *"\x1b[200~第一行\r\n/exit\r第三行\x1b[201~", "\n",
+            *"one\x1b\rtwo\n",
+            *"/ml\nfirst\nsecond\n/send\n",
+            *"/ml\nignore\n/cancel\n",
+            *"/exit\n",
+        ]
+        send = Mock()
+        db = Mock()
+        db.execute.return_value.fetchall.return_value = []
+        args = SimpleNamespace(room="review", actor="reader")
+        with patch.dict(CLI["chat"].__globals__, send=send), patch.object(
+            curses, "has_colors", return_value=False
+        ), patch.object(curses, "ACS_HLINE", ord("-"), create=True):
+            CLI["chat"](screen, db, args)
+        self.assertEqual([call.args[2] for call in send.call_args_list],
+                         ["第一行\n/exit\n第三行", "one\ntwo", "first\nsecond"])
+
+    def test_explicit_newlines_and_soft_wrapping(self):
+        text = "中文\n\n12345"
+        lines, row, col = CLI["layout_draft"](text, len(text), 4)
+        self.assertEqual(lines, ["中文", "", "1234", "5"])
+        self.assertEqual((row, col), (3, 1))
+        self.assertEqual(CLI["layout_draft"](text, 3, 4)[1:], (1, 0))
+
+    def test_bracketed_paste_disabled_after_interrupt(self):
+        with patch.dict(CLI["terminal_chat"].__globals__, chat=Mock(side_effect=KeyboardInterrupt)), \
+                patch.object(curses, "nonl"), patch.object(curses, "nl"), \
+                patch("builtins.print") as output, self.assertRaises(KeyboardInterrupt):
+            CLI["terminal_chat"](Mock(), Mock(), Mock())
+        self.assertEqual([call.args[0] for call in output.call_args_list],
+                         ["\x1b[?2004h", "\x1b[?2004l"])
+
     def test_queued_scroll_prefers_latest_direction_and_preserves_input(self):
         screen = Mock()
         screen.get_wch.side_effect = [curses.KEY_UP, curses.KEY_DOWN, curses.KEY_DOWN, "中"]
@@ -96,7 +132,7 @@ class ChatInputWrapTests(unittest.TestCase):
         events = keys()
 
         def read_key():
-            if screen.timeout.call_args.args == (0,):
+            if screen.timeout.call_args.args != (200,):
                 raise curses.error()
             return next(events)
 

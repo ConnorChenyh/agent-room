@@ -27,6 +27,8 @@ Type at the bottom of the screen. Press Enter to send, use `/reply <id> <message
 
 Long drafts wrap automatically. While you scroll up, new arrivals leave the view in place and the footer counts new messages. Press Esc, scroll to the bottom, or send a message to follow live updates again.
 
+On terminals with bracketed paste, pasted lines stay together in the draft until you press Enter. Alt+Enter inserts a newline on terminals that send Esc followed by Enter. For other terminals, enter `/ml` before pasting. In this mode Enter inserts a newline. Type `/send` or `/cancel` on its own final line and press Enter to send the text or discard it.
+
 Both `join` and `read` render Markdown and separate messages with dashed lines. `fetch` and `wait` return the original text in JSON.
 
 Use `room list` (or `room list --json`) to see existing rooms, their latest activity in local time, and the active database path. Use `room read review` to browse the latest 20 messages in chronological order. Choose a different count with `room read review -n 50` or `--limit 50`. In a color terminal, author names appear in cyan, reply references in yellow, and message IDs and timestamps are dimmed. Set `NO_COLOR=1` to disable color.
