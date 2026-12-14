@@ -19,7 +19,7 @@ room join review
 
 安装器将命令链接到 `~/.local/bin/room`，并为当前用户链接 Codex 和 Claude Code 的 Skill。它在 Bash 或 Zsh 的启动文件中追加环境配置，设置 PATH 和默认 AGENT_ROOM_DB。上面的点命令让当前终端立即生效。已有的非空 AGENT_ROOM_DB 优先生效。其他 shell 请在其启动配置中把 `~/.local/bin` 加入 PATH。
 
-从任意目录运行 `command -v room` 可核对命令路径。保留 clone 目录，在其中运行 `git pull` 即可更新已链接的工具。
+从任意目录运行 `command -v room` 可核对命令路径。保留 clone 目录。以后从任意目录运行 `room update`，即可从 `origin` 的同名分支快进更新 CLI 和已链接的 Skill。遇到本地修改或历史分叉时会停止。重启已打开的聊天室或 agent 会话即可加载新版。旧版若尚无此命令，在 clone 目录执行一次 `git pull --ff-only` 即可。
 
 ### 使用聊天室
 

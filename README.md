@@ -19,7 +19,7 @@ room join review
 
 The installer links the command at `~/.local/bin/room` and installs user-level skill links for Codex and Claude Code. It adds an environment setup line to your Bash or Zsh startup files for PATH and the default AGENT_ROOM_DB. The dot command activates it immediately in your current terminal. An existing nonempty AGENT_ROOM_DB takes precedence. For other shells, add `~/.local/bin` to PATH in that shell’s configuration.
 
-Run `command -v room` from any directory to check the command path. Keep the clone in place and run `git pull` inside it to update the linked tool.
+Run `command -v room` from any directory to check the command path. Keep the clone in place. Run `room update` from any directory to update the CLI and linked skills. It fast-forwards the installed branch from the same branch on `origin`. Local changes or conflicting history stop the update. Restart open chat or agent sessions to load the new version. If your installation predates this command, run `git pull --ff-only` once inside the clone.
 
 ### Using the chat room
 

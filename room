@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 import unicodedata
@@ -206,9 +207,35 @@ def chat(screen, db, args):
             cursor += 1
 
 
+def update():
+    checkout = Path(__file__).resolve().parent
+    if not (checkout / ".git").exists():
+        raise ValueError("Update requires a Git clone of Agent Room.")
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=checkout, text=True).strip()
+
+    branch = git("branch", "--show-current")
+    if not branch:
+        raise ValueError("Switch to a branch before updating Agent Room.")
+    if git("status", "--porcelain", "--untracked-files=normal"):
+        raise ValueError("Agent Room has local changes. Commit or stash them before updating.")
+
+    git("fetch", "origin", f"refs/heads/{branch}")
+    target = git("rev-parse", "FETCH_HEAD")
+    if git("rev-parse", "HEAD") == target:
+        print(f"Agent Room is up to date ({target[:12]}).")
+        return
+    if git("merge-base", "HEAD", target) != git("rev-parse", "HEAD"):
+        raise ValueError("The local branch has commits outside the remote history. Resolve them before updating.")
+    git("merge", "--ff-only", "--no-overwrite-ignore", target)
+    print(f"Updated Agent Room to {target[:12]}.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(dest="command", required=True)
+    subs.add_parser("update", help="Update the installed checkout from origin")
     for name in ("join", "send", "read", "fetch", "wait"):
         sub = subs.add_parser(name)
         sub.add_argument("room")
@@ -225,6 +252,9 @@ def main():
         if name == "wait":
             sub.add_argument("--timeout", type=float, default=30)
     args = parser.parse_args()
+    if args.command == "update":
+        update()
+        return
     if args.command == "read" and not 1 <= args.limit <= 2**63 - 1:
         parser.error("--limit 应为正整数，最大为 2^63-1")
     db = connect()
@@ -261,5 +291,7 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         pass
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
     except (ValueError, sqlite3.Error, OSError, curses.error) as error:
         sys.exit(str(error))
