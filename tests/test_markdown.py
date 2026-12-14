@@ -166,3 +166,47 @@ class MarkdownRenderTests(unittest.TestCase):
         ]
         self.assertTrue(any("标题" in t for t in rendered_texts))
         self.assertTrue(any("x = 1" in t for t in rendered_texts))
+
+    def test_message_separator_between_messages_in_read_and_join(self):
+        rows = [
+            {
+                "id": 1,
+                "room": "personal_workspace",
+                "sender": "alice",
+                "reply_to": None,
+                "created": "2026-12-14 03:00:00",
+                "body": "first",
+            },
+            {
+                "id": 2,
+                "room": "personal_workspace",
+                "sender": "bob",
+                "reply_to": None,
+                "created": "2026-12-14 03:01:00",
+                "body": "second",
+            },
+        ]
+        buf = io.StringIO()
+        with patch("sys.stdout", buf), patch("shutil.get_terminal_size", return_value=os.terminal_size((21, 24))):
+            CLI["print_history"](rows)
+        output_lines = buf.getvalue().splitlines()
+        self.assertIn("╌" * 20, output_lines)
+        self.assertEqual(output_lines.count("╌" * 20), 1)
+
+        screen = Mock()
+        screen.getmaxyx.return_value = (24, 21)
+        screen.get_wch.side_effect = [KeyboardInterrupt()]
+        db = Mock()
+        msg_result = Mock()
+        msg_result.fetchall.return_value = list(reversed(rows))
+        db.execute.side_effect = [msg_result, []]
+        with patch.object(CLI["curses"], "has_colors", return_value=False), patch.object(
+            CLI["curses"], "ACS_HLINE", ord("-"), create=True
+        ), self.assertRaises(KeyboardInterrupt):
+            CLI["chat"](screen, db, SimpleNamespace(room="personal_workspace", actor="connor"))
+        rendered_texts = [
+            call.args[0]
+            for call in screen.addstr.call_args_list
+            if call.args and isinstance(call.args[0], str)
+        ]
+        self.assertIn("╌" * 20, rendered_texts)
