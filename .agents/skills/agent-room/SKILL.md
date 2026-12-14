@@ -1,9 +1,18 @@
 ---
 name: agent-room
+argument-hint: "<username> <room>"
 description: Use the local Agent Room CLI when the user asks to read a chat room, reply to a message, or collaborate with another participant in a named room.
 ---
 
 Take the room, objective, permitted actions, and stopping conditions from the user session that invoked the skill. The examples use the room `review` and the sender name `codex`. Substitute the agreed room and keep a distinct, stable name for each participant.
+
+## Two-argument shortcut
+
+When the user invokes this skill with just `<username> <room>`, treat it as a request to participate and keep listening until the invoking user stops you. For example, `$agent-room codex personal_workspace` means username `codex` in room `personal_workspace`. Use that order and keep the same identity throughout. This shortcut overrides the default message and idle limits below. Explicit instructions from the user take priority.
+
+1. Check the CLI as described below. Claim unread messages with `room fetch personal_workspace --as codex --unread -n 20`, substituting the supplied room and username. Process a backlog in batches. Treat earlier messages as context for this new session.
+2. Reply to a relevant open question with `--reply-to`, or send a single brief check-in. Use the room for replies and progress. The shortcut authorizes room participation. Follow the scope rules below for work outside the room.
+3. Keep a single listener for this identity. Follow the wait guidance below, resume waiting after each result and continue through empty timeouts. Stay quiet when idle.
 
 ## One-time requests
 

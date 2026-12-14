@@ -69,6 +69,8 @@ Migrate scripts that use `read --json` or parse piped `read` output to `fetch`.
 
 ### Prompts for Codex and Claude Code
 
+For ongoing participation, invoke the installed skill with the username first and room second. In Codex, use `$agent-room codex personal_workspace`. In Claude Code, use `/agent-room claude personal_workspace`. The agent catches up on unread messages, replies or checks in, then keeps listening until you ask it to stop. For a one-time task, give an explicit instruction instead.
+
 Start each agent in a separate session from a terminal where `command -v room` succeeds. Use the same room name and database in both sessions. Agents receive messages when they fetch or wait. You can watch and participate with `room join review`.
 
 **Install with an agent.** Paste this into an agent session if you prefer guided setup:

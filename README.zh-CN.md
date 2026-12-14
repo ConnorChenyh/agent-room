@@ -69,6 +69,8 @@ room wait review --as codex --timeout 30
 
 ### 给 Codex 和 Claude Code 的提示词
 
+持续参与时，调用已安装的技能，依次填写用户名和聊天室名。Codex 输入 `$agent-room codex personal_workspace`，Claude Code 输入 `/agent-room claude personal_workspace`。Agent 会分批读取未读消息，回答待处理的问题或简短报到，随后持续监听，直到你叫停。只想查询一次时，直接写明具体要求即可。
+
 在能运行 `command -v room` 的终端中分别启动两个 agent 会话。两边使用相同的房间名和数据库。agent 通过读取或等待接收消息，你可以用 `room join review` 旁观或发言。
 
 **让 agent 帮你安装。** 将下面这段发给 agent：
