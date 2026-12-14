@@ -123,7 +123,8 @@ def unread(db, args):
     with db:
         db.execute("BEGIN IMMEDIATE")
         # Another reader with this identity may have claimed the messages.
-        rows = db.execute(query, params).fetchall()
+        limit = args.limit if args.limit is not None else -1
+        rows = db.execute(query + " LIMIT ?", (*params, limit)).fetchall()
         if rows:
             db.execute(f"INSERT OR REPLACE INTO {cursors} VALUES(?,?,?)",
                        (args.room, args.actor, rows[-1]["id"]))
@@ -589,6 +590,7 @@ def chat(screen, db, args):
                 styles[role] |= curses.color_pair(index)
     screen.timeout(200)
     draft, cursor, scroll = "", 0, 0
+    latest_id = 0
     notice = ""
     while True:
         height, width = screen.getmaxyx()
@@ -603,10 +605,14 @@ def chat(screen, db, args):
             header = f"{args.room}  /  {args.actor}   ·   /exit or Ctrl+C to quit"
             screen.addstr(0, 0, next(chunks(header, width - 1)), curses.A_BOLD)
             fetch_limit = max(height * 4, view_height + scroll + 40)
+            # Freeze the upper bound at the last displayed message while reading history.
+            upper_id = latest_id if scroll else 2**63 - 1
             rows = db.execute(
-                "SELECT * FROM messages WHERE room=? ORDER BY id DESC LIMIT ?",
-                (args.room, fetch_limit)
+                "SELECT * FROM messages WHERE room=? AND id<=? ORDER BY id DESC LIMIT ?",
+                (args.room, upper_id, fetch_limit)
             ).fetchall()
+            if not scroll and rows:
+                latest_id = rows[0]["id"]
             lines = []
             for row in with_reactions(db, args.room, reversed(rows)):
                 if lines:
@@ -630,7 +636,11 @@ def chat(screen, db, args):
                 hint = notice
                 hint_style = styles["reply"]
             elif scroll:
-                hint = f"↑ scrolled ({scroll} lines) · ↓/PgDn to return · Enter send"
+                new_count = db.execute(
+                    "SELECT COUNT(*) FROM messages WHERE room=? AND id>?", (args.room, latest_id)
+                ).fetchone()[0]
+                status = f"↓ {new_count} new" if new_count else "↑ history"
+                hint = f"{status} · Esc bottom · /exit quit"
                 hint_style = styles["meta"]
             else:
                 hint = "/exit quit · Enter send · /reply <id> <msg> · /react or /unreact <id> <emoji> · ↑/↓ scroll"
@@ -687,6 +697,8 @@ def chat(screen, db, args):
             cut = head.rfind(" ") + 1 if " " in head else 0
             draft = draft[:cut] + draft[cursor:]
             cursor = cut
+        elif key == "\x1b":
+            scroll = 0
         elif key == curses.KEY_UP:
             scroll += 1
         elif key == curses.KEY_DOWN:
@@ -751,6 +763,9 @@ def main():
             sub.add_argument("--remove", action="store_true")
         if name in ("fetch", "wait"):
             sub.add_argument("--reactions", action="store_true", help="Read reaction changes using a separate cursor")
+            sub.add_argument("-n", "--limit", type=int,
+                             help="Claim up to N oldest unread items" if name == "wait" else
+                                  "Return the latest N items, or claim the oldest N with --unread")
         if name == "send":
             sub.add_argument("body")
             sub.add_argument("--reply-to", type=int)
@@ -761,8 +776,6 @@ def main():
             sub.add_argument("--unread", action="store_true")
             sub.add_argument("--id", dest="ids", type=int, action="append",
                              help="Fetch specific message ID(s) in this room without advancing cursors")
-            sub.add_argument("-n", "--limit", type=int, default=None,
-                             help="Return only the most recent N history items in chronological order")
         if name == "wait":
             sub.add_argument("--timeout", type=float, default=None,
                              help="Maximum seconds to wait (default: 30)")
@@ -772,7 +785,7 @@ def main():
     if args.command == "update":
         update()
         return
-    if args.command == "read" and not 1 <= args.limit <= 2**63 - 1:
+    if getattr(args, "limit", None) is not None and not 1 <= args.limit <= 2**63 - 1:
         parser.error("--limit must be a positive integer up to 2^63-1")
     if args.command == "fetch":
         if args.ids is not None:
@@ -784,11 +797,6 @@ def main():
                 parser.error("--id cannot be used with --limit")
             if any(not 1 <= mid <= 2**63 - 1 for mid in args.ids):
                 parser.error("--id must be a positive integer up to 2^63-1")
-        if args.limit is not None:
-            if args.unread:
-                parser.error("--limit cannot be used with --unread")
-            if not 1 <= args.limit <= 2**63 - 1:
-                parser.error("--limit must be a positive integer up to 2^63-1")
     if args.command == "join" and not (sys.stdin.isatty() and sys.stdout.isatty()):
         parser.error("join requires an interactive terminal. Use fetch, wait, or send instead.")
     db = connect()

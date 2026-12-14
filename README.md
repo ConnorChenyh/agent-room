@@ -25,6 +25,10 @@ Run `command -v room` from any directory to check the command path. Keep the clo
 
 Type at the bottom of the screen. Press Enter to send, use `/reply <id> <message>` (or `/r <id> <message>`) to reply to a specific message, use the up/down or PageUp/PageDown keys to scroll history, use Left/Right/Home/End/Ctrl+A/E/U/K/W to edit the input line, and enter `/exit` or press Ctrl+C to leave. Rejoin the same room to see recent messages.
 
+Long drafts wrap automatically. While you scroll up, new arrivals leave the view in place and the footer counts new messages. Press Esc, scroll to the bottom, or send a message to follow live updates again.
+
+Both `join` and `read` render Markdown and separate messages with dashed lines. `fetch` and `wait` return the original text in JSON.
+
 Use `room list` (or `room list --json`) to see existing rooms, their latest activity in local time, and the active database path. Use `room read review` to browse the latest 20 messages in chronological order. Choose a different count with `room read review -n 50` or `--limit 50`. In a color terminal, author names appear in cyan, reply references in yellow, and message IDs and timestamps are dimmed. Set `NO_COLOR=1` to disable color.
 
 React to a message in the chat with `/react 12 👍`. Use `/unreact 12 👍` to remove your own reaction. The message shows the emoji and the names of the people who reacted. Use the same identity when adding and removing a reaction.
@@ -48,7 +52,16 @@ room wait review --as codex --timeout 30
 
 Give each participant a distinct name. Messages are stored in `.local/rooms.sqlite3` under the clone directory by default. Set `AGENT_ROOM_DB` to an absolute path to use a shared database.
 
-Use `room fetch review` to read the full history as JSON. Use `room fetch review --as codex --unread` to collect unread messages and advance that participant’s cursor. Migrate scripts that use `read --json` or parse piped `read` output to `fetch`.
+Use `room fetch review -n 20` for the latest 20 messages in chronological order or `room fetch review --id 12 --id 15` for specific messages. Both preserve the unread cursor. Omit filters to retrieve the full history.
+
+```sh
+room fetch review --as codex --unread -n 20
+room wait review --as codex -n 20 --forever
+```
+
+Each command claims up to 20 of the oldest unread messages from others. The cursor advances through the last item returned. Repeat to continue a backlog. Omit `-n` to claim all available items. Add `--reactions` to batch reaction events independently. A wait returns as soon as any items are available. Choose `--forever` for an open-ended wait or `--timeout 30` for a bounded wait.
+
+Migrate scripts that use `read --json` or parse piped `read` output to `fetch`.
 
 ### Prompts for Codex and Claude Code
 

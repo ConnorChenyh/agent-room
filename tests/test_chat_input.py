@@ -1,6 +1,8 @@
 import curses
+import os
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -11,6 +13,46 @@ CLI = runpy.run_path(str(ROOM))
 
 
 class ChatInputWrapTests(unittest.TestCase):
+    def test_history_stays_put_until_return_to_latest(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        with patch.dict(os.environ, AGENT_ROOM_DB=str(Path(directory.name) / "room.db")):
+            db = CLI["connect"]()
+        self.addCleanup(db.close)
+        reader = SimpleNamespace(room="review", actor="reader")
+        writer = SimpleNamespace(room="review", actor="writer")
+        for i in range(10):
+            CLI["send"](db, writer, f"old-{i}")
+
+        screen = Mock()
+        screen.getmaxyx.return_value = (12, 18)
+        frames = []
+        def keys():
+            for key in ["中"] * 8 + [curses.KEY_UP, curses.KEY_RESIZE, "\x1b",
+                                     curses.KEY_UP, curses.KEY_DOWN, curses.KEY_UP, "\n"]:
+                screen.addstr.reset_mock()
+                yield key
+                draws = [call.args for call in screen.addstr.call_args_list]
+                frames.append(([args[0] for args in draws if len(args) == 2], draws[-1][2]))
+                if len(frames) == 9:
+                    CLI["send"](db, writer, "new-1")
+                    CLI["send"](db, writer, "new-2")
+            raise KeyboardInterrupt
+
+        screen.get_wch.side_effect = keys()
+        with patch.object(curses, "has_colors", return_value=False), patch.object(
+            curses, "ACS_HLINE", ord("-"), create=True
+        ), self.assertRaises(KeyboardInterrupt):
+            CLI["chat"](screen, db, reader)
+        self.assertEqual(frames[8][0], frames[9][0])
+        self.assertIn("2 new", frames[9][1])
+        self.assertIn("Esc", frames[9][1])
+        for frame in [frames[10], frames[12], frames[14]]:
+            self.assertIn("/exit", frame[1])
+        self.assertIn("  new-2", frames[10][0])
+        self.assertEqual(db.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0],
+                         "中" * 8)
+
     def test_layout_draft_wraps_cjk_and_tracks_cursor(self):
         # width 10 -> 5 CJK chars per line
         text = "这是一段需要自动换行的中文输"

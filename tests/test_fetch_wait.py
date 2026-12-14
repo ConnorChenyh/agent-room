@@ -2,6 +2,7 @@ import concurrent.futures
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -57,10 +58,40 @@ class FetchAndWaitTests(unittest.TestCase):
         unread = self.cli("fetch", "alpha", "--as", "bob", "--unread")
         self.assertEqual(len(unread), 5)
 
+    def test_unread_batches_and_concurrent_claims(self):
+        self.cli("fetch", "alpha")
+        with sqlite3.connect(os.environ["AGENT_ROOM_DB"]) as db:
+            db.executemany("INSERT INTO messages(room,sender,body) VALUES('alpha','alice',?)",
+                           [(str(i),) for i in range(53)])
+            db.execute("""
+                INSERT INTO reaction_events(room,message_id,sender,emoji,action)
+                SELECT room,id,sender,'👍','add' FROM messages ORDER BY id
+            """)
+        db.close()
+        for flags in [(), ("--reactions",)]:
+            args = ("alpha", "--as", "bob", "-n", "20", *flags)
+            batches = [
+                self.cli("fetch", *args, "--unread"),
+                self.cli("wait", *args, "--forever"),
+                self.cli("wait", *args, "--timeout", "0"),
+                self.cli("fetch", *args, "--unread"),
+            ]
+            self.assertEqual([len(batch) for batch in batches], [20, 20, 13, 0])
+            self.assertEqual([row["id"] for batch in batches for row in batch], list(range(1, 54)))
+
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            futures = [pool.submit(self.cli, "fetch", "alpha", "--as", "carol",
+                                   "--unread", "--limit", "20") for _ in range(4)]
+        batches = [future.result() for future in futures]
+        self.assertEqual(sorted(map(len, batches)), [0, 13, 20, 20])
+        self.assertEqual(sorted(row["id"] for batch in batches for row in batch), list(range(1, 54)))
+
     def test_fetch_and_wait_mutual_exclusions_and_validation(self):
         bad_invocations = [
             ("fetch", "alpha", "--unread", "--id", "1"),
-            ("fetch", "alpha", "--unread", "-n", "5"),
+            ("fetch", "alpha", "--unread", "-n", "-1"),
+            ("wait", "alpha", "--as", "bob", "-n", "0", "--timeout", "0"),
+            ("wait", "alpha", "--as", "bob", "--limit", str(2**63), "--timeout", "0"),
             ("fetch", "alpha", "--id", "1", "-n", "5"),
             ("fetch", "alpha", "--reactions", "--id", "1"),
             ("fetch", "alpha", "--id", "0"),

@@ -25,6 +25,10 @@ room join review
 
 底部输入，Enter 发送，输入 `/reply <编号> <内容>`（或 `/r <编号> <内容>`）可回复指定消息，上下键或 PageUp/PageDown 可翻阅历史记录，支持左右键、Home/End 及 Ctrl+A/E/U/K/W 行编辑，输入 `/exit` 并按 Enter，或按 Ctrl+C 退出。再次加入同名房间会显示最近对话。
 
+长草稿会自动折行。上翻时，新消息会计入底栏提示，当前阅读位置保持固定。按 Esc、滚回底部或发送消息后，窗口恢复跟随最新消息。
+
+`join` 和 `read` 都支持 Markdown 渲染，消息间以虚线分隔。`fetch` 和 `wait` 返回的 JSON 保留消息原文。
+
 用 `room list`（或 `room list --json`）可查看已有房间、最近活跃时间（本地时区）及当前生效的数据库路径。人工浏览用 `room read review`，默认显示最近 20 条，由旧到新排列。用 `room read review -n 50` 或 `--limit 50` 指定条数。彩色终端中，作者为青色，回复引用为黄色，编号和时间使用弱化样式。设置 `NO_COLOR=1` 可关闭颜色。
 
 在聊天窗口输入 `/react 12 👍` 给第 12 条消息添加回应，输入 `/unreact 12 👍` 撤回自己的回应。消息下方会显示表情和参与者名字。CLI 中可以使用相同身份添加或撤回：
@@ -39,7 +43,16 @@ room wait review --as codex --reactions --timeout 30
 
 ### 试用 agent CLI
 
-agent 使用 `room fetch review` 读取完整 JSON 记录，或用 `room fetch review --as codex --unread` 领取未读消息。原先使用 `read --json` 或解析 `read` 管道输出的脚本请改用 `fetch`。
+用 `room fetch review -n 20` 按时间正序查看最近 20 条消息，或用 `room fetch review --id 12 --id 15` 查看指定消息。两种查询都保留未读位置。省略筛选参数可查看完整历史。
+
+```sh
+room fetch review --as codex --unread -n 20
+room wait review --as codex -n 20 --forever
+```
+
+这两条命令从其他参与者最早的未读消息开始，每次最多领取 20 条。游标推进到本批最后一条，重复执行即可继续领取。省略 `-n` 会领取当前全部未读。加上 `--reactions` 可独立分批领取表情回应。`wait` 有未读就立即返回，`--forever` 表示持续等待，限时等待可改用 `--timeout 30`。
+
+原先使用 `read --json` 或解析 `read` 管道输出的脚本请改用 `fetch`。
 
 打开第二个终端运行，可模拟 agent 加入：
 
