@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+import argparse
+import curses
+import getpass
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import sys
+import time
+import unicodedata
+
+
+def connect():
+    default = Path(__file__).resolve().parent / ".local" / "rooms.sqlite3"
+    path = Path(os.environ.get("AGENT_ROOM_DB", default)).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path, timeout=5)
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY, room TEXT, sender TEXT, body TEXT,
+            reply_to INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS room_messages ON messages(room, id);
+        CREATE TABLE IF NOT EXISTS cursors (
+            room TEXT, actor TEXT, last_id INTEGER, PRIMARY KEY(room, actor)
+        );
+    """)
+    return db
+
+
+def send(db, args, body, reply=None):
+    if not body.strip():
+        raise ValueError("消息不能为空")
+    with db:
+        if reply is not None and not db.execute(
+            "SELECT 1 FROM messages WHERE room=? AND id=?", (args.room, reply)
+        ).fetchone():
+            raise ValueError("当前房间没有这条消息")
+        return db.execute(
+            "INSERT INTO messages(room,sender,body,reply_to) VALUES(?,?,?,?)",
+            (args.room, args.actor, body, reply)
+        ).lastrowid
+
+
+def unread(db, args):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute("""
+            SELECT * FROM messages WHERE room=? AND sender<>? AND id>COALESCE(
+                (SELECT last_id FROM cursors WHERE room=? AND actor=?), 0)
+            ORDER BY id
+        """, (args.room, args.actor, args.room, args.actor)).fetchall()
+        if rows:
+            db.execute("INSERT OR REPLACE INTO cursors VALUES(?,?,?)",
+                       (args.room, args.actor, rows[-1]["id"]))
+    return rows
+
+
+def cells(char):
+    if unicodedata.combining(char):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def chunks(value, width):
+    line, used = "", 0
+    break_at = None
+    break_used = 0
+    for char in value:
+        if char == "\n":
+            yield line
+            line, used = "", 0
+            break_at = None
+            continue
+        if not char.isprintable():
+            char = " "
+        size = cells(char)
+        if used + size > width and line:
+            if break_at is not None:
+                yield line[:break_at]
+                line = line[break_at + 1:]
+                used -= break_used + 1
+            else:
+                yield line
+                line, used = "", 0
+            break_at = None
+            if char == " ":
+                continue
+        if char == " ":
+            break_at = len(line)
+            break_used = used
+        line += char
+        used += size
+    yield line
+
+
+def message_lines(row, width):
+    fields = [(f"#{row['id']}", "meta"), (row["sender"], "author")]
+    if row["reply_to"] is not None:
+        fields.append((f"↳ #{row['reply_to']}", "reply"))
+    fields.append((f"{row['created']} UTC", "meta"))
+    line, used = [], 0
+    for field, role in fields:
+        for part in chunks(field, width):
+            size = sum(map(cells, part))
+            if line and used + 2 + size > width:
+                yield line
+                line, used = [], 0
+            if line:
+                line.append(("  ", "body"))
+                used += 2
+            line.append((part, role))
+            used += size
+    yield line
+    for part in chunks(row["body"], width - 2):
+        yield [("  " + part, "body")]
+
+
+def print_history(rows):
+    width = max(8, shutil.get_terminal_size().columns - 1)
+    color = sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb"
+    styles = {"author": "1;36", "reply": "33", "meta": "2"}
+    empty = True
+    for row in rows:
+        if not empty:
+            print()
+        for line in message_lines(row, width):
+            print("".join(
+                f"\033[{styles[role]}m{part}\033[0m" if color and role in styles else part
+                for part, role in line
+            ))
+        empty = False
+    if empty:
+        print("暂无消息")
+
+
+def chat(screen, db, args):
+    styles = {"author": curses.A_BOLD, "meta": curses.A_DIM,
+              "reply": curses.A_BOLD, "body": curses.A_NORMAL}
+    if curses.has_colors() and "NO_COLOR" not in os.environ:
+        background = curses.COLOR_BLACK
+        try:
+            curses.use_default_colors()
+            background = -1
+        except curses.error:
+            pass
+        for index, (role, color) in enumerate(
+            (("author", curses.COLOR_CYAN), ("reply", curses.COLOR_YELLOW)), 1
+        ):
+            if index < curses.COLOR_PAIRS and color < curses.COLORS:
+                curses.init_pair(index, color, background)
+                styles[role] |= curses.color_pair(index)
+    screen.timeout(200)
+    draft, cursor = "", 0
+    while True:
+        height, width = screen.getmaxyx()
+        screen.erase()
+        if height >= 6 and width >= 18:
+            screen.addstr(0, 0, next(chunks(f"{args.room}  /  {args.actor}   ·   Ctrl+C 退出", width - 1)), curses.A_BOLD)
+            rows = db.execute(
+                "SELECT * FROM messages WHERE room=? ORDER BY id DESC LIMIT ?",
+                (args.room, height)
+            ).fetchall()
+            lines = []
+            for row in reversed(rows):
+                if lines:
+                    lines.append([])
+                lines.extend(message_lines(row, width - 1))
+            for y, line in enumerate(lines[-(height - 4):], 1):
+                screen.move(y, 0)
+                for part, role in line:
+                    screen.addstr(part, styles[role])
+            screen.hline(height - 3, 0, curses.ACS_HLINE, width - 1)
+            before = draft[:cursor]
+            visible = sum(map(cells, before))
+            start = 0
+            while visible > width - 5:
+                visible -= cells(before[start])
+                start += 1
+            screen.addstr(height - 2, 0, "› " + next(chunks(draft[start:], width - 3)))
+            screen.addstr(height - 1, 0, next(chunks("Enter 发送", width - 1)), curses.A_DIM)
+            screen.move(height - 2, 2 + visible)
+        screen.refresh()
+        try:
+            key = screen.get_wch()
+        except curses.error:
+            continue
+        if key in ("\n", "\r", curses.KEY_ENTER):
+            if draft.strip():
+                send(db, args, draft)
+                draft, cursor = "", 0
+        elif key in (curses.KEY_BACKSPACE, "\x7f", "\b"):
+            if cursor:
+                draft = draft[:cursor - 1] + draft[cursor:]
+                cursor -= 1
+        elif key == curses.KEY_LEFT:
+            cursor = max(0, cursor - 1)
+        elif key == curses.KEY_RIGHT:
+            cursor = min(len(draft), cursor + 1)
+        elif isinstance(key, str) and key.isprintable():
+            draft = draft[:cursor] + key + draft[cursor:]
+            cursor += 1
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    subs = parser.add_subparsers(dest="command", required=True)
+    for name in ("join", "send", "read", "fetch", "wait"):
+        sub = subs.add_parser(name)
+        sub.add_argument("room")
+        if name != "read":
+            sub.add_argument("--as", dest="actor", default=getpass.getuser(),
+                         required=name in ("send", "wait"))
+        if name == "send":
+            sub.add_argument("body")
+            sub.add_argument("--reply-to", type=int)
+        if name == "read":
+            sub.add_argument("-n", "--limit", type=int, default=20, help="最近消息条数（默认 20）")
+        if name == "fetch":
+            sub.add_argument("--unread", action="store_true")
+        if name == "wait":
+            sub.add_argument("--timeout", type=float, default=30)
+    args = parser.parse_args()
+    if args.command == "read" and not 1 <= args.limit <= 2**63 - 1:
+        parser.error("--limit 应为正整数，最大为 2^63-1")
+    db = connect()
+    if args.command == "read":
+        rows = db.execute("SELECT * FROM messages WHERE room=? ORDER BY id DESC LIMIT ?",
+                          (args.room, args.limit)).fetchall()
+        print_history(reversed(rows))
+        return
+    if args.command == "join":
+        curses.wrapper(chat, db, args)
+        return
+    if args.command == "send":
+        print(json.dumps({"id": send(db, args, args.body, args.reply_to)}))
+        return
+    if args.command == "wait":
+        if not math.isfinite(args.timeout) or args.timeout < 0:
+            parser.error("timeout 必须为有限的非负数")
+        deadline = time.monotonic() + args.timeout
+        while True:
+            rows = unread(db, args)
+            remaining = deadline - time.monotonic()
+            if rows or remaining <= 0:
+                break
+            time.sleep(min(0.25, remaining))
+    elif args.unread:
+        rows = unread(db, args)
+    else:
+        rows = db.execute("SELECT * FROM messages WHERE room=? ORDER BY id", (args.room,))
+    print(json.dumps([dict(row) for row in rows], ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except (ValueError, sqlite3.Error, OSError, curses.error) as error:
+        sys.exit(str(error))
