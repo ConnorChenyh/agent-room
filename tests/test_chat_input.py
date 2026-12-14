@@ -1,0 +1,85 @@
+import curses
+from pathlib import Path
+import runpy
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+
+ROOM = Path(__file__).resolve().parents[1] / "room"
+CLI = runpy.run_path(str(ROOM))
+
+
+class ChatInputWrapTests(unittest.TestCase):
+    def test_layout_draft_wraps_cjk_and_tracks_cursor(self):
+        # width 10 -> 5 CJK chars per line
+        text = "这是一段需要自动换行的中文输"
+        lines, row, col = CLI["layout_draft"](text, len(text), 10)
+        self.assertEqual(lines, ["这是一段需", "要自动换行", "的中文输"])
+        self.assertEqual((row, col), (2, 8))
+
+        # Exact full line wraps cursor cleanly onto the next line at col 0.
+        exact = "一二三四五"
+        lines2, row2, col2 = CLI["layout_draft"](exact, len(exact), 10)
+        self.assertEqual(lines2, ["一二三四五", ""])
+        self.assertEqual((row2, col2), (1, 0))
+
+        # Cursor in the middle of wrapped text tracks the right row and cell column.
+        lines3, row3, col3 = CLI["layout_draft"](text, 7, 10)
+        self.assertEqual((row3, col3), (1, 4))
+
+        # Wide ZWJ emoji wraps cleanly without splitting when 1 cell remains.
+        emoji = "👩🏽‍💻"
+        emoji_text = "abcd" + emoji + "!"
+        lines4, row4, col4 = CLI["layout_draft"](emoji_text, 4, 5)
+        self.assertEqual(lines4, ["abcd", emoji + "!"])
+        self.assertEqual((row4, col4), (1, 0))
+        _, row5, col5 = CLI["layout_draft"](emoji_text, 4 + len(emoji), 5)
+        self.assertEqual((row5, col5), (1, 2))
+
+    def test_chat_renders_multiline_wrapped_input_box(self):
+        screen = Mock()
+        screen.getmaxyx.return_value = (16, 20)
+        long_text = "一二三四五六七八九十甲乙"
+        screen.get_wch.side_effect = [*long_text, KeyboardInterrupt()]
+        db = Mock()
+        msg_result = Mock()
+        msg_result.fetchall.return_value = []
+        db.execute.return_value = msg_result
+        with patch.object(CLI["curses"], "has_colors", return_value=False), patch.object(
+            CLI["curses"], "ACS_HLINE", ord("-"), create=True
+        ), self.assertRaises(KeyboardInterrupt):
+            CLI["chat"](screen, db, SimpleNamespace(room="personal_workspace", actor="connor"))
+
+        # On the final draw, input should occupy 2 wrapped rows above the hint bar (row 15).
+        input_draws = [
+            (call.args[0], call.args[2])
+            for call in screen.addstr.call_args_list
+            if len(call.args) >= 3 and isinstance(call.args[2], str) and (
+                call.args[2].startswith("› ") or call.args[2].startswith("  ")
+            )
+        ]
+        self.assertTrue(any(y == 13 and text.startswith("› 一二三四五六七八") for y, text in input_draws))
+        self.assertTrue(any(y == 14 and text.startswith("  九十甲乙") for y, text in input_draws))
+        self.assertEqual(screen.move.call_args_list[-1].args, (14, 10))
+        hint_draws = [
+            call.args[2]
+            for call in screen.addstr.call_args_list
+            if len(call.args) >= 3 and call.args[0] == 15 and isinstance(call.args[2], str)
+        ]
+        self.assertTrue(any("/exit quit" in text for text in hint_draws))
+
+        # Verify /exit quit stays visible at minimum usable terminal width (18).
+        narrow = Mock()
+        narrow.getmaxyx.return_value = (8, 18)
+        narrow.get_wch.side_effect = [KeyboardInterrupt()]
+        with patch.object(CLI["curses"], "has_colors", return_value=False), patch.object(
+            CLI["curses"], "ACS_HLINE", ord("-"), create=True
+        ), self.assertRaises(KeyboardInterrupt):
+            CLI["chat"](narrow, db, SimpleNamespace(room="personal_workspace", actor="connor"))
+        narrow_hints = [
+            call.args[2]
+            for call in narrow.addstr.call_args_list
+            if len(call.args) >= 3 and call.args[0] == 7 and isinstance(call.args[2], str)
+        ]
+        self.assertTrue(any("/exit quit" in text for text in narrow_hints))

@@ -520,6 +520,35 @@ def list_rooms(db, as_json=False):
         )
 
 
+def layout_draft(draft, cursor, text_width):
+    text_width = max(2, text_width)
+    lines = [""]
+    used = 0
+    offset = 0
+    cursor_row = 0
+    cursor_col = 0
+    cursor_found = False
+    for group in clusters(draft):
+        size = cells(group)
+        if used + size > text_width and lines[-1]:
+            lines.append("")
+            used = 0
+        if offset == cursor and not cursor_found:
+            cursor_row = len(lines) - 1
+            cursor_col = used
+            cursor_found = True
+        lines[-1] += group
+        used += size
+        offset += len(group)
+    if not cursor_found:
+        if used >= text_width:
+            lines.append("")
+            used = 0
+        cursor_row = len(lines) - 1
+        cursor_col = used
+    return lines, cursor_row, cursor_col
+
+
 def chat(screen, db, args):
     italic = getattr(curses, "A_ITALIC", curses.A_UNDERLINE)
     styles = {
@@ -564,7 +593,12 @@ def chat(screen, db, args):
         height, width = screen.getmaxyx()
         screen.erase()
         if height >= 6 and width >= 18:
-            view_height = height - 4
+            wrapped_input, cursor_row, cursor_col = layout_draft(draft, cursor, width - 3)
+            max_input_lines = max(1, min(6, height - 5))
+            input_height = min(len(wrapped_input), max_input_lines)
+            input_top = max(0, cursor_row - input_height + 1)
+            visible_input = wrapped_input[input_top:input_top + input_height]
+            view_height = height - 3 - input_height
             header = f"{args.room}  /  {args.actor}   ·   /exit or Ctrl+C to quit"
             screen.addstr(0, 0, next(chunks(header, width - 1)), curses.A_BOLD)
             fetch_limit = max(height * 4, view_height + scroll + 40)
@@ -585,23 +619,12 @@ def chat(screen, db, args):
                 screen.move(y, 0)
                 for part, role in line:
                     screen.addstr(part, styles[role])
-            screen.hline(height - 3, 0, curses.ACS_HLINE, width - 1)
-            before = list(clusters(draft[:cursor]))
-            visible = 0
-            start = cursor
-            for group in reversed(before):
-                if visible + cells(group) > width - 5:
-                    break
-                start -= len(group)
-                visible += cells(group)
-            display = []
-            used = 0
-            for group in clusters(draft[start:]):
-                used += cells(group)
-                if used > width - 3:
-                    break
-                display.append(group)
-            screen.addstr(height - 2, 0, "› " + "".join(display))
+            sep_y = height - 2 - input_height
+            screen.hline(sep_y, 0, curses.ACS_HLINE, width - 1)
+            input_y = sep_y + 1
+            for idx, part in enumerate(visible_input):
+                prefix = "› " if input_top == 0 and idx == 0 else "  "
+                screen.addstr(input_y + idx, 0, prefix + part)
             if notice:
                 hint = notice
                 hint_style = styles["reply"]
@@ -609,10 +632,10 @@ def chat(screen, db, args):
                 hint = f"↑ scrolled ({scroll} lines) · ↓/PgDn to return · Enter send"
                 hint_style = styles["meta"]
             else:
-                hint = "Enter send · /reply <id> <msg> · /react or /unreact <id> <emoji> · ↑/↓ scroll"
+                hint = "/exit quit · Enter send · /reply <id> <msg> · /react or /unreact <id> <emoji> · ↑/↓ scroll"
                 hint_style = styles["meta"]
             screen.addstr(height - 1, 0, next(chunks(hint, width - 1)), hint_style)
-            screen.move(height - 2, 2 + visible)
+            screen.move(input_y + (cursor_row - input_top), 2 + cursor_col)
         screen.refresh()
         try:
             key = screen.get_wch()
@@ -735,14 +758,36 @@ def main():
                              help="Number of recent messages (default: 20)")
         if name == "fetch":
             sub.add_argument("--unread", action="store_true")
+            sub.add_argument("--id", dest="ids", type=int, action="append",
+                             help="Fetch specific message ID(s) in this room without advancing cursors")
+            sub.add_argument("-n", "--limit", type=int, default=None,
+                             help="Return only the most recent N history items in chronological order")
         if name == "wait":
-            sub.add_argument("--timeout", type=float, default=30)
+            sub.add_argument("--timeout", type=float, default=None,
+                             help="Maximum seconds to wait (default: 30)")
+            sub.add_argument("--forever", action="store_true",
+                             help="Wait without timeout until unread items arrive")
     args = parser.parse_args()
     if args.command == "update":
         update()
         return
     if args.command == "read" and not 1 <= args.limit <= 2**63 - 1:
         parser.error("--limit must be a positive integer up to 2^63-1")
+    if args.command == "fetch":
+        if args.ids is not None:
+            if args.unread:
+                parser.error("--id cannot be used with --unread")
+            if args.reactions:
+                parser.error("--id cannot be used with --reactions")
+            if args.limit is not None:
+                parser.error("--id cannot be used with --limit")
+            if any(not 1 <= mid <= 2**63 - 1 for mid in args.ids):
+                parser.error("--id must be a positive integer up to 2^63-1")
+        if args.limit is not None:
+            if args.unread:
+                parser.error("--limit cannot be used with --unread")
+            if not 1 <= args.limit <= 2**63 - 1:
+                parser.error("--limit must be a positive integer up to 2^63-1")
     if args.command == "join" and not (sys.stdin.isatty() and sys.stdout.isatty()):
         parser.error("join requires an interactive terminal. Use fetch, wait, or send instead.")
     db = connect()
@@ -765,17 +810,39 @@ def main():
         print(json.dumps({"id": send(db, args, args.body, args.reply_to)}))
         return
     if args.command == "wait":
-        if not math.isfinite(args.timeout) or args.timeout < 0:
+        if args.forever and args.timeout is not None:
+            parser.error("--forever cannot be used with --timeout")
+        timeout = 30.0 if args.timeout is None else args.timeout
+        if not args.forever and (not math.isfinite(timeout) or timeout < 0):
             parser.error("--timeout must be a finite non-negative number")
-        deadline = time.monotonic() + args.timeout
+        deadline = None if args.forever else time.monotonic() + timeout
         while True:
             rows = unread(db, args)
-            remaining = deadline - time.monotonic()
-            if rows or remaining <= 0:
+            if rows:
                 break
-            time.sleep(min(0.25, remaining))
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.25, remaining))
+            else:
+                time.sleep(0.25)
     elif args.unread:
         rows = unread(db, args)
+    elif args.ids is not None:
+        unique_ids = sorted(set(args.ids))
+        placeholders = ",".join("?" for _ in unique_ids)
+        rows = db.execute(
+            f"SELECT * FROM messages WHERE room=? AND id IN ({placeholders}) ORDER BY id",
+            (args.room, *unique_ids),
+        ).fetchall()
+    elif args.limit is not None:
+        table = "reaction_events" if args.reactions else "messages"
+        rows = db.execute(
+            f"SELECT * FROM {table} WHERE room=? ORDER BY id DESC LIMIT ?",
+            (args.room, args.limit),
+        ).fetchall()
+        rows = list(reversed(rows))
     elif args.reactions:
         rows = db.execute("SELECT * FROM reaction_events WHERE room=? ORDER BY id", (args.room,))
     else:

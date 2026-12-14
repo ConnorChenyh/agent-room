@@ -1,0 +1,86 @@
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+
+ROOM = Path(__file__).resolve().parents[1] / "room"
+
+
+class FetchAndWaitTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        env = patch.dict(os.environ, AGENT_ROOM_DB=str(Path(directory.name) / "room.db"))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def cli(self, *args):
+        return json.loads(subprocess.check_output([str(ROOM), *args], text=True, timeout=5))
+
+    def cli_raw(self, *args):
+        return subprocess.run([str(ROOM), *args], capture_output=True, text=True, timeout=5)
+
+    def test_fetch_by_id_filters_room_and_preserves_cursor(self):
+        id1 = self.cli("send", "alpha", "--as", "alice", "one")["id"]
+        id2 = self.cli("send", "beta", "--as", "alice", "other room")["id"]
+        id3 = self.cli("send", "alpha", "--as", "alice", "three")["id"]
+        self.cli("react", "alpha", str(id3), "👍", "--as", "bob")
+
+        # Fetch specific IDs in alpha: beta's ID must be excluded, order preserved, reactions included.
+        res = self.cli("fetch", "alpha", "--id", str(id3), "--id", str(id2), "--id", str(id1))
+        self.assertEqual([m["id"] for m in res], [id1, id3])
+        self.assertEqual(res[1]["reactions"], {"👍": ["bob"]})
+
+        # Unread cursor for bob must remain untouched.
+        unread = self.cli("fetch", "alpha", "--as", "bob", "--unread")
+        self.assertEqual([m["id"] for m in unread], [id1, id3])
+
+    def test_fetch_limit_returns_recent_in_chronological_order(self):
+        ids = [self.cli("send", "alpha", "--as", "alice", f"msg-{i}")["id"] for i in range(5)]
+        recent = self.cli("fetch", "alpha", "-n", "2")
+        self.assertEqual([m["id"] for m in recent], ids[-2:])
+        self.assertEqual([m["body"] for m in recent], ["msg-3", "msg-4"])
+
+        # Reactions with -n also return the latest N events in chronological order.
+        for mid in ids[:3]:
+            self.cli("react", "alpha", str(mid), "👍", "--as", "bob")
+        recent_reactions = self.cli("fetch", "alpha", "--reactions", "-n", "2")
+        self.assertEqual([e["message_id"] for e in recent_reactions], [ids[1], ids[2]])
+
+        # Cursor was not advanced by -n.
+        unread = self.cli("fetch", "alpha", "--as", "bob", "--unread")
+        self.assertEqual(len(unread), 5)
+
+    def test_fetch_and_wait_mutual_exclusions_and_validation(self):
+        bad_invocations = [
+            ("fetch", "alpha", "--unread", "--id", "1"),
+            ("fetch", "alpha", "--unread", "-n", "5"),
+            ("fetch", "alpha", "--id", "1", "-n", "5"),
+            ("fetch", "alpha", "--reactions", "--id", "1"),
+            ("fetch", "alpha", "--id", "0"),
+            ("fetch", "alpha", "-n", "0"),
+            ("wait", "alpha", "--as", "bob", "--forever", "--timeout", "10"),
+        ]
+        for args in bad_invocations:
+            proc = self.cli_raw(*args)
+            self.assertNotEqual(proc.returncode, 0, f"Expected failure for {args}")
+
+    def test_wait_forever_returns_immediately_for_existing_and_wakes_for_new(self):
+        id1 = self.cli("send", "alpha", "--as", "alice", "already here")["id"]
+        start = time.monotonic()
+        existing = self.cli("wait", "alpha", "--as", "bob", "--forever")
+        self.assertLess(time.monotonic() - start, 2.0)
+        self.assertEqual([m["id"] for m in existing], [id1])
+
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            waiting = pool.submit(self.cli, "wait", "alpha", "--as", "bob", "--forever")
+            time.sleep(0.35)
+            id2 = self.cli("send", "alpha", "--as", "alice", "arrived later")["id"]
+            received = waiting.result(timeout=3.0)
+        self.assertEqual([m["id"] for m in received], [id2])
