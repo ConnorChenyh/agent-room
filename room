@@ -208,6 +208,233 @@ def parse_chat_input(text):
     return text, None
 
 
+INLINE_MD_RE = re.compile(
+    r"\\([\\`*_{}\[\]()#+\-.!~])"
+    r"|(`+)(.+?)\2"
+    r"|\[([^\[\]\n]+)\]\(([^\s()]+)\)"
+    r"|\*\*\*(?=\S)(.+?)(?<=\S)\*\*\*"
+    r"|\*\*(?=\S)(.+?)(?<=\S)\*\*"
+    r"|(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)"
+    r"|~~(?=\S)(.+?)(?<=\S)~~"
+    r"|\*(?=\S)(?!\*)(.+?)(?<=\S)\*"
+    r"|(?<!\w)_(?=\S)(?!_)(.+?)(?<=\S)_(?!\w)"
+)
+
+
+def parse_inline(text, default_role="body"):
+    segments = []
+    pos = 0
+    for match in INLINE_MD_RE.finditer(text):
+        if match.start() > pos:
+            segments.append((text[pos:match.start()], default_role))
+        if match.group(1) is not None:
+            segments.append((match.group(1), default_role))
+        elif match.group(3) is not None:
+            segments.append((match.group(3), "code"))
+        elif match.group(4) is not None:
+            segments.append((match.group(4), "link"))
+            segments.append((f" ({match.group(5)})", "meta"))
+        elif match.group(6) is not None:
+            role = "heading" if default_role == "heading" else "bold_italic"
+            segments.append((match.group(6), role))
+        elif match.group(7) is not None:
+            role = "heading" if default_role == "heading" else "bold"
+            segments.append((match.group(7), role))
+        elif match.group(8) is not None:
+            role = "heading" if default_role == "heading" else "bold"
+            segments.append((match.group(8), role))
+        elif match.group(9) is not None:
+            segments.append((match.group(9), "strike"))
+        elif match.group(10) is not None:
+            role = "heading" if default_role == "heading" else "italic"
+            segments.append((match.group(10), role))
+        elif match.group(11) is not None:
+            role = "heading" if default_role == "heading" else "italic"
+            segments.append((match.group(11), role))
+        pos = match.end()
+    if pos < len(text):
+        segments.append((text[pos:], default_role))
+    return segments
+
+
+def merge_segments(items):
+    merged = []
+    for text, role in items:
+        if not text:
+            continue
+        if merged and merged[-1][1] == role:
+            merged[-1] = (merged[-1][0] + text, role)
+        else:
+            merged.append((text, role))
+    return merged
+
+
+def fit_prefix(prefix, max_cells):
+    if max_cells <= 0:
+        return [], 0
+    fitted, used = [], 0
+    for text, role in prefix:
+        kept = ""
+        for ch in clusters(text):
+            size = cells(ch)
+            if used + size > max_cells:
+                if kept:
+                    fitted.append((kept, role))
+                return fitted, used
+            kept += ch
+            used += size
+        if kept:
+            fitted.append((kept, role))
+    return fitted, used
+
+
+def wrap_styled(segments, width, first_prefix, cont_prefix, preserve_spaces=False):
+    max_prefix = max(0, width - 2)
+    cur_prefix, prefix_used = fit_prefix(first_prefix, max_prefix)
+    next_prefix, next_prefix_used = fit_prefix(cont_prefix, max_prefix)
+    avail = max(1, width - prefix_used)
+    buf = []
+    used = 0
+    break_idx = None
+
+    def flush(items):
+        return merge_segments(cur_prefix + items)
+
+    for text, role in segments:
+        for ch in clusters(text):
+            if not printable(ch):
+                ch = " "
+            size = cells(ch)
+            if used + size > avail and buf:
+                if not preserve_spaces and ch == " ":
+                    yield flush(buf)
+                    buf = []
+                    used = 0
+                    cur_prefix, prefix_used = next_prefix, next_prefix_used
+                    avail = max(1, width - prefix_used)
+                    break_idx = None
+                    continue
+                if not preserve_spaces and break_idx is not None:
+                    yield flush(buf[:break_idx])
+                    buf = buf[break_idx + 1:]
+                    used = sum(cells(c) for c, _ in buf)
+                else:
+                    yield flush(buf)
+                    buf = []
+                    used = 0
+                cur_prefix, prefix_used = next_prefix, next_prefix_used
+                avail = max(1, width - prefix_used)
+                break_idx = None
+            if not preserve_spaces and ch == " ":
+                break_idx = len(buf)
+            buf.append((ch, role))
+            used += size
+    yield flush(buf)
+
+
+def render_markdown(body, width):
+    raw_lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    in_code = False
+    fence_char = ""
+    fence_len = 0
+    base_prefix = [("  ", "body")]
+    code_prefix = [("    ", "body")]
+
+    for raw in raw_lines:
+        fence_match = re.match(r"^\s*(`{3,}|~{3,})(.*)$", raw)
+        if fence_match:
+            marker, rest = fence_match.group(1), fence_match.group(2).strip()
+            if not in_code:
+                in_code = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+                if rest:
+                    yield from wrap_styled(
+                        [(f"[{rest}]", "meta")], width, base_prefix, base_prefix
+                    )
+                continue
+            if marker[0] == fence_char and len(marker) >= fence_len and not rest:
+                in_code = False
+                fence_char = ""
+                fence_len = 0
+                continue
+
+        if in_code:
+            expanded = raw.expandtabs(4)
+            yield from wrap_styled(
+                [(expanded, "code")],
+                width,
+                code_prefix,
+                code_prefix,
+                preserve_spaces=True,
+            )
+            continue
+
+        if not raw:
+            yield list(base_prefix)
+            continue
+
+        if re.match(r"^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$", raw):
+            yield [("  ", "body"), ("─" * max(1, width - 2), "rule")]
+            continue
+
+        heading = re.match(r"^(#{1,6})\s+(.*)$", raw)
+        if heading:
+            yield from wrap_styled(
+                parse_inline(heading.group(2).strip(), "heading"),
+                width,
+                base_prefix,
+                base_prefix,
+            )
+            continue
+
+        quote = re.match(r"^\s*(>+)\s?(.*)$", raw)
+        if quote:
+            bar = "│ " * len(quote.group(1))
+            q_prefix = [("  ", "body"), (bar, "meta")]
+            yield from wrap_styled(
+                parse_inline(quote.group(2), "quote"),
+                width,
+                q_prefix,
+                q_prefix,
+            )
+            continue
+
+        ul = re.match(r"^(\s*)[-*+]\s+(.*)$", raw)
+        if ul:
+            indent = " " * len(ul.group(1).expandtabs(2))
+            first = [("  " + indent, "body"), ("• ", "bold")]
+            cont = [("  " + indent + "  ", "body")]
+            yield from wrap_styled(
+                parse_inline(ul.group(2), "body"),
+                width,
+                first,
+                cont,
+            )
+            continue
+
+        ol = re.match(r"^(\s*)(\d+[.)])\s+(.*)$", raw)
+        if ol:
+            indent = " " * len(ol.group(1).expandtabs(2))
+            marker = ol.group(2) + " "
+            first = [("  " + indent, "body"), (marker, "bold")]
+            cont = [("  " + indent + " " * len(marker), "body")]
+            yield from wrap_styled(
+                parse_inline(ol.group(3), "body"),
+                width,
+                first,
+                cont,
+            )
+            continue
+
+        yield from wrap_styled(
+            parse_inline(raw, "body"),
+            width,
+            base_prefix,
+            base_prefix,
+        )
+
+
 def message_lines(row, width):
     fields = [(f"#{row['id']}", "meta"), (row["sender"], "author")]
     if row["reply_to"] is not None:
@@ -226,8 +453,7 @@ def message_lines(row, width):
             line.append((part, role))
             used += size
     yield line
-    for part in chunks(row["body"], width - 2):
-        yield [("  " + part, "body")]
+    yield from render_markdown(row["body"], width)
     for emoji, names in row.get("reactions", {}).items():
         for part in chunks(f"{emoji}  {', '.join(names)}", width - 2):
             yield [("  " + part, "reply")]
@@ -236,7 +462,20 @@ def message_lines(row, width):
 def print_history(rows):
     width = max(8, shutil.get_terminal_size().columns - 1)
     color = sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb"
-    styles = {"author": "1;36", "reply": "33", "meta": "2"}
+    styles = {
+        "author": "1;36",
+        "reply": "33",
+        "meta": "2",
+        "heading": "1;35",
+        "bold": "1",
+        "italic": "3",
+        "bold_italic": "1;3",
+        "strike": "9",
+        "code": "32",
+        "quote": "2",
+        "link": "4;36",
+        "rule": "2",
+    }
     empty = True
     for row in rows:
         if not empty:
@@ -282,8 +521,22 @@ def list_rooms(db, as_json=False):
 
 
 def chat(screen, db, args):
-    styles = {"author": curses.A_BOLD, "meta": curses.A_DIM,
-              "reply": curses.A_BOLD, "body": curses.A_NORMAL}
+    italic = getattr(curses, "A_ITALIC", curses.A_UNDERLINE)
+    styles = {
+        "author": curses.A_BOLD,
+        "meta": curses.A_DIM,
+        "reply": curses.A_BOLD,
+        "body": curses.A_NORMAL,
+        "heading": curses.A_BOLD,
+        "bold": curses.A_BOLD,
+        "italic": italic,
+        "bold_italic": curses.A_BOLD | italic,
+        "strike": curses.A_DIM,
+        "code": curses.A_NORMAL,
+        "quote": curses.A_DIM,
+        "link": curses.A_UNDERLINE,
+        "rule": curses.A_DIM,
+    }
     if curses.has_colors() and "NO_COLOR" not in os.environ:
         background = curses.COLOR_BLACK
         try:
@@ -292,7 +545,14 @@ def chat(screen, db, args):
         except curses.error:
             pass
         for index, (role, color) in enumerate(
-            (("author", curses.COLOR_CYAN), ("reply", curses.COLOR_YELLOW)), 1
+            (
+                ("author", curses.COLOR_CYAN),
+                ("reply", curses.COLOR_YELLOW),
+                ("heading", curses.COLOR_MAGENTA),
+                ("code", curses.COLOR_GREEN),
+                ("link", curses.COLOR_CYAN),
+            ),
+            1,
         ):
             if index < curses.COLOR_PAIRS and color < curses.COLORS:
                 curses.init_pair(index, color, background)
