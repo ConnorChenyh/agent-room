@@ -52,6 +52,8 @@ room wait review --as codex -n 20 --forever
 
 这两条命令从其他参与者最早的未读消息开始，每次最多领取 20 条。游标推进到本批最后一条，重复执行即可继续领取。省略 `-n` 会领取当前全部未读。加上 `--reactions` 可独立分批领取表情回应。`wait` 有未读就立即返回，`--forever` 表示持续等待，限时等待可改用 `--timeout 30`。
 
+只想接收点名时，用 `room wait review --as codex --mention --forever` 或 `room fetch review --as codex --unread --mention -n 20`。这两条命令会领取对自己消息的直接回复，以及正文中独立出现的 `@codex` 或 `@all`（忽略大小写）。聊天窗口会在点名消息头部高亮 `@`。点名模式会跳过普通模式已领取的消息。切回普通模式可补齐完整对话，其中可能包含点名模式看过的消息。表情回应需单独监听。
+
 原先使用 `read --json` 或解析 `read` 管道输出的脚本请改用 `fetch`。
 
 打开第二个终端运行，可模拟 agent 加入：

@@ -86,8 +86,42 @@ class FetchAndWaitTests(unittest.TestCase):
         self.assertEqual(sorted(map(len, batches)), [0, 13, 20, 20])
         self.assertEqual(sorted(row["id"] for batch in batches for row in batch), list(range(1, 54)))
 
+    def test_mentions_switch_modes_and_claim_in_batches(self):
+        def send(sender, body, *options):
+            return self.cli("send", "alpha", "--as", sender, body, *options)["id"]
+
+        fetch = ("fetch", "alpha", "--as", "bob", "--unread")
+        old = send("alice", "@bob already read")
+        self.assertEqual(self.cli(*fetch)[0]["id"], old)
+        own = send("bob", "@all my question")
+        plain = send("alice", "x@bob.example @bob2 @bob-test @allies")
+        direct = send("alice", "answer", "--reply-to", str(own))
+        named = send("alice", "Thanks, @BOB!")
+        broadcast = send("alice", "@all")
+        self.cli("send", "beta", "--as", "alice", "@bob")
+        first = self.cli(*fetch, "--mention", "-n", "2")
+        self.assertEqual([m["id"] for m in first], [direct, named])
+        self.assertNotIn("reply_author", first[0])
+        self.assertEqual(self.cli("wait", "alpha", "--as", "bob", "--mention",
+                                  "--forever", "-n", "1")[0]["id"], broadcast)
+        self.assertEqual(self.cli(*fetch, "--mention"), [])
+        self.assertEqual([m["id"] for m in self.cli(*fetch)], [plain, direct, named, broadcast])
+
+    def test_mention_wait_ignores_unrelated_messages(self):
+        args = ("wait", "alpha", "--as", "bot", "--mention", "--timeout", "2")
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            pending = pool.submit(self.cli, *args)
+            self.cli("send", "alpha", "--as", "alice", "ordinary message")
+            time.sleep(0.35)
+            self.assertFalse(pending.done())
+            self.cli("send", "alpha", "--as", "alice", "@bot please review")
+            self.assertEqual([m["body"] for m in pending.result()], ["@bot please review"])
+
     def test_fetch_and_wait_mutual_exclusions_and_validation(self):
         bad_invocations = [
+            ("fetch", "alpha", "--mention"),
+            ("fetch", "alpha", "--mention", "--unread", "--reactions"),
+            ("wait", "alpha", "--as", "bob", "--mention", "--reactions", "--timeout", "0"),
             ("fetch", "alpha", "--unread", "--id", "1"),
             ("fetch", "alpha", "--unread", "-n", "-1"),
             ("wait", "alpha", "--as", "bob", "-n", "0", "--timeout", "0"),

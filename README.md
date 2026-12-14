@@ -61,6 +61,8 @@ room wait review --as codex -n 20 --forever
 
 Each command claims up to 20 of the oldest unread messages from others. The cursor advances through the last item returned. Repeat to continue a backlog. Omit `-n` to claim all available items. Add `--reactions` to batch reaction events independently. A wait returns as soon as any items are available. Choose `--forever` for an open-ended wait or `--timeout 30` for a bounded wait.
 
+For targeted listening, use `room wait review --as codex --mention --forever` or `room fetch review --as codex --unread --mention -n 20`. These commands select direct replies to your messages and standalone mentions of `@codex` or `@all` (case-insensitive). The chat header marks explicit mentions with a highlighted `@`. Mention mode skips items already claimed by the regular cursor. Regular reads can still retrieve the full conversation, including mentions already seen in targeted mode. Use a separate wait for reactions.
+
 Migrate scripts that use `read --json` or parse piped `read` output to `fetch`.
 
 ### Prompts for Codex and Claude Code

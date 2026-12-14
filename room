@@ -47,6 +47,9 @@ def connect():
         CREATE TABLE IF NOT EXISTS cursors (
             room TEXT, actor TEXT, last_id INTEGER, PRIMARY KEY(room, actor)
         );
+        CREATE TABLE IF NOT EXISTS mention_cursors (
+            room TEXT, actor TEXT, last_id INTEGER, PRIMARY KEY(room, actor)
+        );
     """)
     return db
 
@@ -110,7 +113,46 @@ def with_reactions(db, room, rows):
     return messages
 
 
+def mention_pattern(actor):
+    return re.compile(r"(?<![\w@])@(?:" + re.escape(actor) + r"|all)(?![\w-])", re.IGNORECASE)
+
+
+def unread_mentions(db, args):
+    # The regular cursor is a lower bound. Mention-only reads never move it.
+    query = """
+        SELECT m.*, parent.sender AS reply_author FROM messages m
+        LEFT JOIN messages parent ON parent.id=m.reply_to AND parent.room=m.room
+        WHERE m.room=? AND m.sender<>? AND m.id>MAX(
+            COALESCE((SELECT last_id FROM cursors WHERE room=? AND actor=?), 0),
+            COALESCE((SELECT last_id FROM mention_cursors WHERE room=? AND actor=?), 0))
+        ORDER BY m.id
+    """
+    params = (args.room, args.actor) * 3
+    if db.execute(query + " LIMIT 1", params).fetchone() is None:
+        return []
+    pattern = mention_pattern(args.actor)
+    matches = []
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        scanned = None
+        for row in db.execute(query, params):
+            scanned = row["id"]
+            if row["reply_author"] == args.actor or pattern.search(row["body"]):
+                message = dict(row)
+                del message["reply_author"]
+                matches.append(message)
+                if len(matches) == args.limit:
+                    break
+        # Skip unmatched history on the next poll, including when nothing matched.
+        if scanned is not None:
+            db.execute("INSERT OR REPLACE INTO mention_cursors VALUES(?,?,?)",
+                       (args.room, args.actor, scanned))
+    return matches
+
+
 def unread(db, args):
+    if args.mention:
+        return unread_mentions(db, args)
     table, cursors = ("reaction_events", "reaction_cursors") if args.reactions else ("messages", "cursors")
     query = f"""
         SELECT * FROM {table} WHERE room=? AND sender<>? AND id>COALESCE(
@@ -436,8 +478,10 @@ def render_markdown(body, width):
         )
 
 
-def message_lines(row, width):
+def message_lines(row, width, mentioned=False):
     fields = [(f"#{row['id']}", "meta"), (row["sender"], "author")]
+    if mentioned:
+        fields.append(("@", "mention"))
     if row["reply_to"] is not None:
         fields.append((f"↳ #{row['reply_to']}", "reply"))
     fields.append((format_time(row["created"]), "meta"))
@@ -555,6 +599,7 @@ def chat(screen, db, args):
     italic = getattr(curses, "A_ITALIC", curses.A_UNDERLINE)
     styles = {
         "author": curses.A_BOLD,
+        "mention": curses.A_BOLD | curses.A_REVERSE,
         "meta": curses.A_DIM,
         "reply": curses.A_BOLD,
         "body": curses.A_NORMAL,
@@ -591,6 +636,7 @@ def chat(screen, db, args):
     screen.timeout(200)
     draft, cursor, scroll = "", 0, 0
     latest_id = 0
+    pattern = mention_pattern(args.actor)
     notice = ""
     while True:
         height, width = screen.getmaxyx()
@@ -617,7 +663,8 @@ def chat(screen, db, args):
             for row in with_reactions(db, args.room, reversed(rows)):
                 if lines:
                     lines.append([("╌" * (width - 1), "meta")])
-                lines.extend(message_lines(row, width - 1))
+                mentioned = row["sender"] != args.actor and pattern.search(row["body"])
+                lines.extend(message_lines(row, width - 1, mentioned))
             max_scroll = max(0, len(lines) - view_height)
             scroll = min(scroll, max_scroll)
             end = len(lines) - scroll
@@ -762,6 +809,8 @@ def main():
             sub.add_argument("emoji")
             sub.add_argument("--remove", action="store_true")
         if name in ("fetch", "wait"):
+            sub.add_argument("--mention", action="store_true",
+                             help="Claim only mentions, @all and direct replies (fetch requires --unread)")
             sub.add_argument("--reactions", action="store_true", help="Read reaction changes using a separate cursor")
             sub.add_argument("-n", "--limit", type=int,
                              help="Claim up to N oldest unread items" if name == "wait" else
@@ -787,6 +836,11 @@ def main():
         return
     if getattr(args, "limit", None) is not None and not 1 <= args.limit <= 2**63 - 1:
         parser.error("--limit must be a positive integer up to 2^63-1")
+    if args.command in ("fetch", "wait") and args.mention:
+        if args.reactions:
+            parser.error("--mention cannot be used with --reactions")
+        if args.command == "fetch" and not args.unread:
+            parser.error("--mention requires --unread on fetch")
     if args.command == "fetch":
         if args.ids is not None:
             if args.unread:
