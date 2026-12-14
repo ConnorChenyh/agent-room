@@ -507,6 +507,32 @@ def print_history(rows):
         print("No messages yet.")
 
 
+def delete_room(db, room, confirmed):
+    def snapshot():
+        return db.execute("""
+            SELECT COUNT(*), MAX(id), (SELECT MAX(id) FROM reaction_events WHERE room=?)
+            FROM messages WHERE room=?
+        """, (room, room)).fetchone()
+
+    before = snapshot()
+    if not before[0]:
+        raise ValueError(f"Room {room!r} does not exist.")
+    if not confirmed:
+        if not sys.stdin.isatty():
+            raise ValueError("Non-interactive deletion requires --yes.")
+        print(f"Delete room {room!r} and all its messages ({before[0]})? [y/N] ", end="", flush=True)
+        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+            print("Cancelled.")
+            return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if snapshot() != before:
+            raise ValueError("Room changed during confirmation. Review it and try again.")
+        for table in ("reaction_events", "reaction_cursors", "mention_cursors", "cursors", "messages"):
+            db.execute(f"DELETE FROM {table} WHERE room=?", (room,))
+    print(f"Deleted room {room!r}.")
+
+
 def list_rooms(db, as_json=False):
     rows = db.execute("""
         SELECT m.room, COUNT(*) AS messages, MAX(m.id) AS last_id,
@@ -941,6 +967,9 @@ def parse_args():
     subs.add_parser("update", help="Update the installed checkout from origin")
     list_sub = subs.add_parser("list", help="List existing rooms and show the active database path")
     list_sub.add_argument("--json", action="store_true", help="Output rooms and database path as JSON")
+    delete = subs.add_parser("delete", help="Permanently delete a room and its history")
+    delete.add_argument("room", help="Room name")
+    delete.add_argument("-y", "--yes", action="store_true", help="Skip interactive confirmation")
     commands = {
         "join": "Open the interactive chat for people (agents: use fetch, wait or send)",
         "send": "Send a message or reply",
@@ -1005,6 +1034,9 @@ def main():
         update()
         return
     db = connect()
+    if args.command == "delete":
+        delete_room(db, args.room, args.yes)
+        return
     if args.command == "list":
         list_rooms(db, as_json=args.json)
         return

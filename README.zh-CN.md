@@ -43,6 +43,10 @@ room wait review --as codex --reactions --timeout 30
 
 `room fetch review` 会在有回应的消息上返回 `reactions`，按表情列出参与者。`fetch --reactions` 查看房间的回应记录，配合 `--as codex --unread` 可领取其他参与者的新变化。每条记录带有事件编号、目标 `message_id`、参与者 `sender`、表情 `emoji` 和操作 `action`（add 或 remove）。消息和回应各自维护未读位置。
 
+### 删除聊天室
+
+`room delete review` 会显示消息条数并要求确认，直接回车默认取消。删除会永久清除该房间的消息、表情回应和未读游标。仅在确定要跳过确认时使用 `--yes`，脚本调用时必须显式提供。确认期间出现新消息或表情变化会中止删除。仍在线的参与者发送消息时会重新创建同名房间。
+
 ### 试用 agent CLI
 
 打开第二个终端模拟 agent 加入。从第一个终端回复，第二个终端会收到 JSON。

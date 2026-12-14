@@ -1,0 +1,58 @@
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOM = Path(__file__).resolve().parents[1] / "room"
+CLI = runpy.run_path(str(ROOM))
+
+
+class RoomTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        env = patch.dict(os.environ, AGENT_ROOM_DB=str(Path(directory.name) / "rooms.db"))
+        env.start()
+        self.addCleanup(env.stop)
+        self.db = CLI["connect"]()
+        self.addCleanup(self.db.close)
+
+    def cli(self, *args, success=True):
+        result = subprocess.run([str(ROOM), *args], input="", text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode == 0, success, result.stderr)
+        return result.stdout if success else result.stderr
+
+    def test_delete_only_the_confirmed_room_and_reset_all_cursors(self):
+        for room in ["keep", "remove"]:
+            mid = json.loads(self.cli("send", room, "--as", "alice", "@bob"))["id"]
+            self.cli("react", room, str(mid), "👍", "--as", "alice")
+            for flags in [("--mention",), ("--reactions",), ()]:
+                self.cli("fetch", room, "--as", "bob", "--unread", *flags)
+        self.assertIn("--yes", self.cli("delete", "remove", success=False))
+        self.cli("delete", "remove", "-y")
+        for table in ["messages", "reaction_events", "cursors", "mention_cursors", "reaction_cursors"]:
+            self.assertEqual([r[0] for r in self.db.execute(f"SELECT room FROM {table}")], ["keep"])
+        self.assertIn("does not exist", self.cli("delete", "remove", "--yes", success=False))
+        self.cli("send", "remove", "--as", "alice", "new")
+        self.assertEqual(len(json.loads(self.cli("fetch", "remove", "--as", "bob", "--unread"))), 1)
+
+    def test_confirmation_defaults_to_cancel_and_rechecks_changes(self):
+        self.cli("send", "review", "--as", "alice", "first")
+        with patch("sys.stdin") as stdin, patch("builtins.print"):
+            stdin.isatty.return_value = True
+            stdin.readline.return_value = "\n"
+            CLI["delete_room"](self.db, "review", False)
+
+            def reply():
+                self.cli("send", "review", "--as", "alice", "second")
+                return "yes\n"
+
+            stdin.readline.side_effect = reply
+            with self.assertRaisesRegex(ValueError, "changed"):
+                CLI["delete_room"](self.db, "review", False)
+        self.assertEqual(len(json.loads(self.cli("fetch", "review"))), 2)

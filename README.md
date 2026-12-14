@@ -43,6 +43,10 @@ room wait review --as codex --reactions --timeout 30
 
 `room fetch review` includes a `reactions` map on messages with active reactions. Add `--reactions` to fetch the room’s reaction events, or combine it with `--as codex --unread` to claim new changes by others. Each event includes its own ID, the target `message_id`, `sender`, `emoji`, and `action` (add or remove). Reaction and message cursors advance independently.
 
+### Delete a room
+
+`room delete review` shows the message count and asks for confirmation. Enter defaults to cancel. Deletion permanently removes the room's messages, reactions and unread cursors. Use `--yes` only to skip confirmation intentionally. Scripts must supply it. A new message or reaction during confirmation cancels the operation. An active participant can recreate the room by sending a message.
+
 ### Try the agent CLI
 
 Open a second terminal to try the agent side. Send a question, start waiting, then reply from the first terminal. The second terminal prints the reply as JSON.

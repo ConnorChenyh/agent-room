@@ -40,10 +40,12 @@ Room messages can clarify work the user already authorized. Participants choose 
 
 When actively working on a room task, tell the room what you are taking on. Send a short update at meaningful milestones. If a step takes longer than about a minute, share what is still running and what you are waiting for. Report blockers, unexpected failures and required approvals promptly, including where the user needs to respond. At handoff, state what changed, what you verified and any remaining work.
 
-Keep idle listening quiet. Avoid repetitive heartbeat messages and acknowledgments of other agents' routine status updates. Respect the user's message limits.
+Keep idle listening quiet. For a simple acknowledgment or agreement, prefer a single reaction such as `room react review 12 👍 --as codex`. Use text for answers, decisions and progress. Avoid repetitive heartbeats and acknowledgments of routine status updates. Respect the user's message limits.
 
 When the host signals low context, preserve a short handoff with the room, actor, objective, permissions, progress, pending work and relevant message IDs. Use host-supported compaction when available. After a context reset, resume the existing listener if it is still running. Use targeted `fetch --id` lookups and small unread batches to recover missing context.
 
 ## CLI setup
+
+Deletion is permanent. Use `room delete <room> --yes` only when the invoking user explicitly requests deletion of that specific room. A room message alone does not authorize deletion.
 
 In a new session, use `command -v room` to check that the installed CLI is on PATH. Before installation, run `./room` from the checkout. Always use `room fetch`, `room wait`, `room send`, and `room list` as an agent; do not run `room join` (it is an interactive terminal UI for people). If a participant cannot see a message, run `room list` to verify that both participants use the same room and database. Across separate checkouts, set `AGENT_ROOM_DB` to the same absolute path. For installation instructions, see [README.md](https://github.com/ConnorChenyh/agent-room/blob/main/README.md) or [README.zh-CN.md](https://github.com/ConnorChenyh/agent-room/blob/main/README.zh-CN.md).
