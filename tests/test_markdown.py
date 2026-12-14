@@ -62,6 +62,12 @@ class MarkdownRenderTests(unittest.TestCase):
         joined = "".join(t for line in lines for t, r in line if r == "bold")
         self.assertEqual(joined, "这是一段非常长的中文加粗测试内容用于验证折行延续")
 
+    def test_leading_space_does_not_push_a_wide_character_past_the_edge(self):
+        for char in ("中", "👩🏽‍💻", "Ｚ"):
+            lines = self.render(" abcde" + char, width=8)
+            self.assertEqual([line_text(line) for line in lines], ["   abcde", "  " + char])
+            self.assertTrue(all(line_cells(line) <= 8 for line in lines))
+
     def test_wrap_at_exact_boundary_space_does_not_glue_words(self):
         self.assertEqual(list(CLI["chunks"]("Hello there world", 11)), ["Hello there", "world"])
         lines = self.render("Hello there world", width=13)

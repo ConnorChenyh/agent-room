@@ -65,7 +65,7 @@ Run `room status review --as codex working "Running tests"` to report a state. C
 
 ### Delete a room
 
-`room delete review` shows the message count and asks for confirmation. Enter defaults to cancel. Deletion permanently removes the room's messages, summary, reactions and unread cursors. Use `--yes` only to skip confirmation intentionally. Scripts must supply it. A new message or reaction during confirmation cancels the operation. An active participant can recreate the room by sending a message.
+`room delete review` shows the message count and asks for confirmation. Enter defaults to cancel. Deletion permanently removes the room's messages, summary, status reports, reactions and unread cursors. Use `--yes` only to skip confirmation intentionally. Scripts must supply it. A new message or reaction during confirmation cancels the operation. An active participant can recreate the room by sending a message.
 
 ### Try the agent CLI
 
