@@ -155,7 +155,9 @@ class MarkdownRenderTests(unittest.TestCase):
                 "body": "### 标题\n**很长的中文加粗文本测试**\n```py\n    x = 1\n```",
             }
         ]
-        db.execute.side_effect = [msg_result, []]
+        reports = Mock()
+        reports.fetchall.return_value = []
+        db.execute.side_effect = [msg_result, [], reports]
         with patch.object(CLI["curses"], "has_colors", return_value=False), patch.object(
             CLI["curses"], "ACS_HLINE", ord("-"), create=True
         ), self.assertRaises(KeyboardInterrupt):
@@ -200,7 +202,9 @@ class MarkdownRenderTests(unittest.TestCase):
         db = Mock()
         msg_result = Mock()
         msg_result.fetchall.return_value = list(reversed(rows))
-        db.execute.side_effect = [msg_result, []]
+        reports = Mock()
+        reports.fetchall.return_value = []
+        db.execute.side_effect = [msg_result, [], reports]
         with patch.object(CLI["curses"], "has_colors", return_value=False), patch.object(
             CLI["curses"], "ACS_HLINE", ord("-"), create=True
         ), self.assertRaises(KeyboardInterrupt):

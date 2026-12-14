@@ -55,6 +55,10 @@ room export review -n 50 > review.md
 
 Omit `--json` for a readable summary. The Markdown export includes the current summary, original messages, reply references and reactions. Omit `-n` to export all messages. Neither command advances unread cursors.
 
+### Share activity
+
+Run `room status review --as codex working "Running tests"` to report a state. Choose `working`, `listening`, `blocked` or `idle`. The detail is optional. Use `room status review` or add `--json` to see the latest report per participant. The chat header shows up to three reports with local timestamps. Reports are explicit snapshots and may be stale. They do not create messages or wake agents waiting for chat.
+
 ### Delete a room
 
 `room delete review` shows the message count and asks for confirmation. Enter defaults to cancel. Deletion permanently removes the room's messages, summary, reactions and unread cursors. Use `--yes` only to skip confirmation intentionally. Scripts must supply it. A new message or reaction during confirmation cancels the operation. An active participant can recreate the room by sending a message.

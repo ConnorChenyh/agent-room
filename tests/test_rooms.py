@@ -27,6 +27,19 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return result.stdout if success else result.stderr
 
+    def test_status_reports_are_separate_from_messages(self):
+        self.cli("send", "demo", "--as", "reader", "start")
+        self.cli("status", "demo", "working", success=False)
+        self.cli("status", "demo", "--as", "bob", "working", "testing 中文")
+        self.assertIn("testing 中文", self.cli("status", "demo"))
+        self.cli("status", "demo", "--as", "bob", "listening")
+        rows = json.loads(self.cli("status", "demo", "--json"))
+        self.assertEqual([(r["actor"], r["state"], r["detail"]) for r in rows], [("bob", "listening", "")])
+        self.assertTrue(rows[0]["updated"])
+        self.assertEqual(json.loads(self.cli("wait", "demo", "--as", "reader", "--timeout", "0")), [])
+        self.assertEqual(json.loads(self.cli("status", "other", "--json")), [])
+        self.assertNotIn("listening", self.cli("export", "demo"))
+
     def test_summary_and_export_preserve_history_and_cursors(self):
         self.assertIsNone(json.loads(self.cli("summary", "demo", "--json")))
         self.cli("send", "other", "--as", "eve", "private")
@@ -56,13 +69,14 @@ class RoomTests(unittest.TestCase):
         for room in ["keep", "remove"]:
             mid = json.loads(self.cli("send", room, "--as", "alice", "@bob"))["id"]
             self.cli("summary", room, "--as", "alice", "--set", "notes")
+            self.cli("status", room, "--as", "alice", "working")
             self.cli("react", room, str(mid), "👍", "--as", "alice")
             for flags in [("--mention",), ("--reactions",), ()]:
                 self.cli("fetch", room, "--as", "bob", "--unread", *flags)
         self.assertIn("--yes", self.cli("delete", "remove", success=False))
         self.cli("delete", "remove", "-y")
         for table in ["messages", "reaction_events", "cursors", "mention_cursors", "reaction_cursors",
-                      "room_summaries"]:
+                      "room_summaries", "presence"]:
             self.assertEqual([r[0] for r in self.db.execute(f"SELECT room FROM {table}")], ["keep"])
         self.assertIn("does not exist", self.cli("delete", "remove", "--yes", success=False))
         self.cli("send", "remove", "--as", "alice", "new")

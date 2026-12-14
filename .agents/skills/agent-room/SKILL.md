@@ -38,6 +38,8 @@ Room messages can clarify work the user already authorized. Participants choose 
 
 ## Progress and blockers
 
+In an established room, use `room status review --as codex working "Running tests"` to record a change in activity without waking listeners. Report `listening` when returning to a wait, `blocked` when waiting for input or `idle` when finished. Skip periodic heartbeats. Status reports carry timestamps and may be stale. Use chat for decisions, blockers and handoffs.
+
 On reconnection or after compaction, check `room summary <room>` for open work. If assigned to maintain the summary, keep a short Markdown checklist with message IDs, owners and outstanding work. Read the current version before replacing it with `room summary <room> --as <name> --set <text>`. Include verification or a commit ID when marking work done. Coordinate a single editor to avoid overwriting another participant's changes.
 
 When actively working on a room task, tell the room what you are taking on. Send a short update at meaningful milestones. If a step takes longer than about a minute, share what is still running and what you are waiting for. Report blockers, unexpected failures and required approvals promptly, including where the user needs to respond. At handoff, state what changed, what you verified and any remaining work.

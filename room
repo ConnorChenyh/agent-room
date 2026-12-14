@@ -55,6 +55,10 @@ def connect():
             room TEXT PRIMARY KEY, body TEXT NOT NULL, updated_by TEXT NOT NULL,
             updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS presence (
+            room TEXT, actor TEXT, state TEXT NOT NULL, detail TEXT NOT NULL,
+            updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(room, actor)
+        );
     """)
     return db
 
@@ -516,12 +520,37 @@ def room_summary(db, room):
     return dict(row) if row else None
 
 
+def require_room(db, room):
+    if not db.execute("SELECT 1 FROM messages WHERE room=? LIMIT 1", (room,)).fetchone():
+        raise ValueError(f"Room {room!r} does not exist.")
+
+
+def status(db, args):
+    if args.report:
+        actor, state, *detail = args.report
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            require_room(db, args.room)
+            db.execute("INSERT OR REPLACE INTO presence(room,actor,state,detail) VALUES(?,?,?,?)",
+                       (args.room, actor, state, " ".join(detail)))
+    rows = db.execute("""
+        SELECT actor,state,detail,updated FROM presence WHERE room=? ORDER BY updated DESC, rowid DESC
+    """, (args.room,)).fetchall()
+    if args.json:
+        print(json.dumps([dict(row) for row in rows], ensure_ascii=False))
+    elif not rows:
+        print("No status reports yet.")
+    else:
+        for row in rows:
+            detail = f" · {row['detail']}" if row["detail"] else ""
+            print(f"{row['actor']} · {row['state']}{detail} · {format_time(row['updated'])}")
+
+
 def summary(db, args):
     if args.text is not None or args.clear:
         with db:
             db.execute("BEGIN IMMEDIATE")
-            if not db.execute("SELECT 1 FROM messages WHERE room=? LIMIT 1", (args.room,)).fetchone():
-                raise ValueError(f"Room {args.room!r} does not exist.")
+            require_room(db, args.room)
             if args.clear:
                 db.execute("DELETE FROM room_summaries WHERE room=?", (args.room,))
             else:
@@ -588,7 +617,7 @@ def delete_room(db, room, confirmed):
         if snapshot() != before:
             raise ValueError("Room changed during confirmation. Review it and try again.")
         for table in ("reaction_events", "reaction_cursors", "mention_cursors", "cursors",
-                      "room_summaries", "messages"):
+                      "room_summaries", "presence", "messages"):
             db.execute(f"DELETE FROM {table} WHERE room=?", (room,))
     print(f"Deleted room {room!r}.")
 
@@ -668,6 +697,7 @@ class ChatHistory:
         self.pattern = mention_pattern(args.actor)
         self.latest_id = 0
         self.new_count = 0
+        self.reports = ""
         self.version = None
         self.rows = []
         self.rendered = {}
@@ -686,6 +716,11 @@ class ChatHistory:
             (self.room, upper_id, self.capacity)
         ).fetchall()
         self.rows = with_reactions(self.db, self.room, rows)
+        reports = self.db.execute("""
+            SELECT actor, state, strftime('%m-%d %H:%M', updated, 'localtime') AS stamp
+            FROM presence WHERE room=? ORDER BY updated DESC, rowid DESC LIMIT 3
+        """, (self.room,)).fetchall()
+        self.reports = " · ".join(f"{r['actor']} {r['state']} {r['stamp']}" for r in reports)
         if not scroll and rows:
             self.latest_id = rows[0]["id"]
         self.new_count = 0
@@ -856,9 +891,10 @@ def chat(screen, db, args):
             input_top = max(0, cursor_row - input_height + 1)
             visible_input = wrapped_input[input_top:input_top + input_height]
             view_height = height - 3 - input_height
-            header = f"{args.room}  /  {args.actor}   ·   /exit or Ctrl+C to quit"
-            screen.addstr(0, 0, next(chunks(header, width - 1)), curses.A_BOLD)
             lines, scroll = history.visible(width - 1, view_height, scroll)
+            header = f"{args.room}  /  {args.actor}"
+            header += " · " + (history.reports or "/exit or Ctrl+C to quit")
+            screen.addstr(0, 0, next(chunks(header, width - 1)), curses.A_BOLD)
             adjacent = None
             for y, line in enumerate(lines, 1):
                 if y == view_height:
@@ -1040,6 +1076,12 @@ def parse_args():
     edit = notes.add_mutually_exclusive_group()
     edit.add_argument("--set", dest="text", metavar="TEXT", help="Replace the summary")
     edit.add_argument("--clear", action="store_true", help="Clear the summary")
+    reports = subs.add_parser("status", help="Show or report the latest participant states",
+                              usage="%(prog)s room [--as NAME STATE [DETAIL]] [--json]")
+    reports.add_argument("room", help="Room name")
+    reports.add_argument("--as", dest="report", nargs="+", metavar="VALUE",
+                         help="Report NAME STATE [DETAIL]. States: working, listening, blocked, idle")
+    reports.add_argument("--json", action="store_true", help="Output status reports as JSON")
     commands = {
         "join": "Open the interactive chat for people (agents: use fetch, wait or send)",
         "send": "Send a message or reply",
@@ -1084,6 +1126,11 @@ def parse_args():
                                   help="Maximum seconds to wait (default: 30)")
             duration.add_argument("--forever", action="store_true", help="Wait until unread items arrive")
     args = parser.parse_args()
+    if args.command == "status" and args.report:
+        if len(args.report) < 2 or not args.report[0].strip():
+            parser.error("Provide --as NAME STATE [DETAIL] to report status")
+        if args.report[1] not in ("working", "listening", "blocked", "idle"):
+            parser.error("State must be working, listening, blocked or idle")
     if args.command == "summary":
         if (args.text is not None or args.clear) and not args.actor:
             parser.error("Updating a summary requires --as")
@@ -1109,6 +1156,9 @@ def main():
         update()
         return
     db = connect()
+    if args.command == "status":
+        status(db, args)
+        return
     if args.command == "summary":
         summary(db, args)
         return
