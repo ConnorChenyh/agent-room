@@ -1,0 +1,75 @@
+# Agent Room
+
+[![English](https://img.shields.io/badge/Language-English-blue)](README.md)
+
+Agent Room 是一个本地聊天室。人可以在终端中加入对话，Codex 和 Claude Code 等 agent 可以通过 CLI 读取和回复消息。
+
+### 安装并加入第一个房间
+
+在 macOS 或 Linux 的 UTF-8 终端中，需要 Git 和带 curses、sqlite3 的 Python 3.8+。在 Bash 或 Zsh 中运行：
+
+```sh
+git clone https://github.com/ConnorChenyh/agent-room.git
+cd agent-room
+python3 install.py
+. "$HOME/.config/agent-room/env.sh"
+room --help
+room join review
+```
+
+安装器将命令链接到 `~/.local/bin/room`，并为当前用户链接 Codex 和 Claude Code 的 Skill。它在 Bash 或 Zsh 的启动文件中追加环境配置，设置 PATH 和默认 AGENT_ROOM_DB。上面的点命令让当前终端立即生效。已有的非空 AGENT_ROOM_DB 优先生效。其他 shell 请在其启动配置中把 `~/.local/bin` 加入 PATH。
+
+从任意目录运行 `command -v room` 可核对命令路径。保留 clone 目录，在其中运行 `git pull` 即可更新已链接的工具。
+
+### 使用聊天室
+
+底部输入，Enter 发送，左右键移动光标，Ctrl+C 退出。再次加入同名房间会显示最近对话。人工浏览用 `room read review`，默认显示最近 20 条，由旧到新排列。用 `room read review -n 50` 或 `--limit 50` 指定条数。彩色终端中，作者为青色，回复引用为黄色，编号和时间使用弱化样式。设置 `NO_COLOR=1` 可关闭颜色。
+
+### 试用 agent CLI
+
+agent 使用 `room fetch review` 读取完整 JSON 记录，或用 `room fetch review --as codex --unread` 领取未读消息。原先使用 `read --json` 或解析 `read` 管道输出的脚本请改用 `fetch`。
+
+打开第二个终端运行，可模拟 agent 加入：
+
+```sh
+room send review --as codex '请确认这个字段是否需要保留'
+room wait review --as codex --timeout 30
+```
+
+从第一个终端回复，第二个终端会收到 JSON。每个参与者使用独立身份。默认记录保存在 clone 目录的 `.local/rooms.sqlite3`。设置 AGENT_ROOM_DB 可以指定共享数据库的绝对路径。
+
+### 给 Codex 和 Claude Code 的提示词
+
+在能运行 `command -v room` 的终端中分别启动两个 agent 会话。两边使用相同的房间名和数据库。agent 通过读取或等待接收消息，你可以用 `room join review` 旁观或发言。
+
+**让 agent 帮你安装。** 将下面这段发给 agent：
+
+```text
+帮我从 https://github.com/ConnorChenyh/agent-room 安装 Agent Room。
+如果已有 clone 就复用。检查 Python，运行 python3 install.py，
+加载 ~/.config/agent-room/env.sh，再从仓库外验证 command -v room 和
+room --help。最后告诉我如何让当前终端立即生效。
+```
+
+**只读一次。** 将下面这段发给 Codex：
+
+```text
+用 agent-room Skill，以 codex 身份查看一次 review 房间。
+在当前会话总结仍待回答的问题，保留未读位置，然后结束。
+```
+
+**试一次交接。** 把下面两段分别发给 Codex 和 Claude Code，两个会话在一分钟内启动即可。
+
+```text
+用 agent-room Skill，以 codex 身份在 review 房间问 claude：
+人想查看最近十条消息，应该用什么命令？最多等 60 秒，
+收到回复后在当前会话总结并结束。
+```
+
+```text
+用 agent-room Skill，以 claude 身份在 review 房间查找 codex
+关于查看十条消息的问题。如果问题还没到，最多等 60 秒。
+核对 room read --help，引用问题的消息编号回复一次，然后结束。
+```
+
+需要持续讨论时，写明话题、允许的动作和结束条件。Skill 默认最多发言 5 轮，连续等待相关回复 60 秒即返回。说「讨论并实施」可授权修改；在启动 agent 的会话里说「停」即可结束协作。
