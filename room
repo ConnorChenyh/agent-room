@@ -58,6 +58,8 @@ def connect():
 def send(db, args, body, reply=None):
     if not body.strip():
         raise ValueError("Message cannot be empty.")
+    if reply is not None and not 0 < reply < 2**63:
+        raise ValueError("Invalid message ID.")
     with db:
         if reply is not None and not db.execute(
             "SELECT 1 FROM messages WHERE room=? AND id=?", (args.room, reply)
@@ -202,35 +204,9 @@ def printable(group):
 
 
 def chunks(value, width):
-    line, used = "", 0
-    break_at = None
-    break_used = 0
-    for char in clusters(value):
-        if char == "\n":
-            yield line
-            line, used = "", 0
-            break_at = None
-            continue
-        if not printable(char):
-            char = " "
-        size = cells(char)
-        if used + size > width and line:
-            if break_at is not None:
-                yield line[:break_at]
-                line = line[break_at + 1:]
-                used -= break_used + 1
-            else:
-                yield line
-                line, used = "", 0
-            break_at = None
-            if char == " ":
-                continue
-        if char == " ":
-            break_at = len(line)
-            break_used = used
-        line += char
-        used += size
-    yield line
+    for line in value.split("\n"):
+        for parts in wrap_styled([(line, "body")], width, [], []):
+            yield "".join(text for text, _ in parts)
 
 
 def format_time(value):
@@ -244,7 +220,7 @@ def format_time(value):
 
 def parse_chat_input(text):
     stripped = text.lstrip()
-    if stripped.startswith("/reply") or stripped.startswith("/r ") or stripped == "/r":
+    if re.match(r"^/(?:reply|r)(?:\s|$)", stripped):
         match = re.match(r"^/(?:reply|r)(?:\s+#?(\d+)\s+(.+))?$", stripped, re.DOTALL)
         if not match or not match.group(1) or not match.group(2).strip():
             raise ValueError("Usage: /reply <id> <message>")
@@ -350,15 +326,7 @@ def wrap_styled(segments, width, first_prefix, cont_prefix, preserve_spaces=Fals
                 ch = " "
             size = cells(ch)
             if used + size > avail and buf:
-                if not preserve_spaces and ch == " ":
-                    yield flush(buf)
-                    buf = []
-                    used = 0
-                    cur_prefix, prefix_used = next_prefix, next_prefix_used
-                    avail = max(1, width - prefix_used)
-                    break_idx = None
-                    continue
-                if not preserve_spaces and break_idx is not None:
+                if not preserve_spaces and ch != " " and break_idx is not None:
                     yield flush(buf[:break_idx])
                     buf = buf[break_idx + 1:]
                     used = sum(cells(c) for c, _ in buf)
@@ -369,6 +337,8 @@ def wrap_styled(segments, width, first_prefix, cont_prefix, preserve_spaces=Fals
                 cur_prefix, prefix_used = next_prefix, next_prefix_used
                 avail = max(1, width - prefix_used)
                 break_idx = None
+                if not preserve_spaces and ch == " ":
+                    continue
             if not preserve_spaces and ch == " ":
                 break_idx = len(buf)
             buf.append((ch, role))
@@ -958,8 +928,15 @@ def update():
     print(f"Updated Agent Room to {target[:12]}.")
 
 
-def main():
-    parser = argparse.ArgumentParser()
+def positive_integer(value):
+    number = int(value)
+    if not 0 < number < 2**63:
+        raise argparse.ArgumentTypeError("expected an integer from 1 to 2^63-1")
+    return number
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Local chat for people and coding agents.")
     subs = parser.add_subparsers(dest="command", required=True)
     subs.add_parser("update", help="Update the installed checkout from origin")
     list_sub = subs.add_parser("list", help="List existing rooms and show the active database path")
@@ -973,60 +950,60 @@ def main():
         "wait": "Wait for unread messages and return them as JSON",
     }
     for name, help_text in commands.items():
-        sub = subs.add_parser(name, help=help_text)
-        sub.add_argument("room")
+        sub = subs.add_parser(name, help=help_text, description=help_text)
+        sub.add_argument("room", help="Room name")
         if name != "read":
-            sub.add_argument("--as", dest="actor", default=getpass.getuser(),
-                         required=name in ("send", "wait", "react"))
+            required = name in ("send", "wait", "react")
+            sub.add_argument("--as", dest="actor", metavar="NAME", required=required,
+                             help="Participant name" if required else "Participant name (default: login name)")
         if name == "react":
-            sub.add_argument("message_id", type=int)
+            sub.add_argument("message_id", type=positive_integer)
             sub.add_argument("emoji")
-            sub.add_argument("--remove", action="store_true")
+            sub.add_argument("--remove", action="store_true", help="Remove your reaction")
         if name in ("fetch", "wait"):
-            sub.add_argument("--mention", action="store_true",
-                             help="Claim only mentions, @all and direct replies (fetch requires --unread)")
-            sub.add_argument("--reactions", action="store_true", help="Read reaction changes using a separate cursor")
-            sub.add_argument("-n", "--limit", type=int,
+            mode = sub.add_mutually_exclusive_group()
+            mode.add_argument("--mention", action="store_true",
+                              help="Claim mentions, @all and direct replies" +
+                                   (" (requires --unread)" if name == "fetch" else ""))
+            mode.add_argument("--reactions", action="store_true", help="Read reaction events separately")
+            sub.add_argument("-n", "--limit", type=positive_integer, metavar="N",
                              help="Claim up to N oldest unread items" if name == "wait" else
                                   "Return the latest N items, or claim the oldest N with --unread")
         if name == "send":
-            sub.add_argument("body")
-            sub.add_argument("--reply-to", type=int)
+            sub.add_argument("body", help="Message text")
+            sub.add_argument("--reply-to", type=positive_integer, metavar="ID", help="Reply to a message in this room")
         if name == "read":
-            sub.add_argument("-n", "--limit", type=int, default=20,
+            sub.add_argument("-n", "--limit", type=positive_integer, metavar="N", default=20,
                              help="Number of recent messages (default: 20)")
         if name == "fetch":
-            sub.add_argument("--unread", action="store_true")
-            sub.add_argument("--id", dest="ids", type=int, action="append",
-                             help="Fetch specific message ID(s) in this room without advancing cursors")
+            sub.add_argument("--unread", action="store_true", help="Claim unread items and advance this participant's cursor")
+            sub.add_argument("--id", dest="ids", type=positive_integer, action="append", metavar="ID",
+                             help="Read a specific message without advancing cursors (repeatable)")
         if name == "wait":
-            sub.add_argument("--timeout", type=float, default=None,
-                             help="Maximum seconds to wait (default: 30)")
-            sub.add_argument("--forever", action="store_true",
-                             help="Wait without timeout until unread items arrive")
+            duration = sub.add_mutually_exclusive_group()
+            duration.add_argument("--timeout", type=float, default=30, metavar="SECONDS",
+                                  help="Maximum seconds to wait (default: 30)")
+            duration.add_argument("--forever", action="store_true", help="Wait until unread items arrive")
     args = parser.parse_args()
+    if args.command in ("join", "fetch") and args.actor is None:
+        args.actor = getpass.getuser()
+    if args.command == "wait" and (not math.isfinite(args.timeout) or args.timeout < 0):
+        parser.error("--timeout must be a finite non-negative number")
+    if args.command == "fetch":
+        if args.mention and not args.unread:
+            parser.error("--mention requires --unread on fetch")
+        if args.ids and (args.unread or args.reactions or args.limit is not None):
+            parser.error("--id cannot be combined with --unread, --reactions or --limit")
+    if args.command == "join" and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        parser.error("join requires an interactive terminal. Use fetch, wait, or send instead.")
+    return args
+
+
+def main():
+    args = parse_args()
     if args.command == "update":
         update()
         return
-    if getattr(args, "limit", None) is not None and not 1 <= args.limit <= 2**63 - 1:
-        parser.error("--limit must be a positive integer up to 2^63-1")
-    if args.command in ("fetch", "wait") and args.mention:
-        if args.reactions:
-            parser.error("--mention cannot be used with --reactions")
-        if args.command == "fetch" and not args.unread:
-            parser.error("--mention requires --unread on fetch")
-    if args.command == "fetch":
-        if args.ids is not None:
-            if args.unread:
-                parser.error("--id cannot be used with --unread")
-            if args.reactions:
-                parser.error("--id cannot be used with --reactions")
-            if args.limit is not None:
-                parser.error("--id cannot be used with --limit")
-            if any(not 1 <= mid <= 2**63 - 1 for mid in args.ids):
-                parser.error("--id must be a positive integer up to 2^63-1")
-    if args.command == "join" and not (sys.stdin.isatty() and sys.stdout.isatty()):
-        parser.error("join requires an interactive terminal. Use fetch, wait, or send instead.")
     db = connect()
     if args.command == "list":
         list_rooms(db, as_json=args.json)
@@ -1047,12 +1024,7 @@ def main():
         print(json.dumps({"id": send(db, args, args.body, args.reply_to)}))
         return
     if args.command == "wait":
-        if args.forever and args.timeout is not None:
-            parser.error("--forever cannot be used with --timeout")
-        timeout = 30.0 if args.timeout is None else args.timeout
-        if not args.forever and (not math.isfinite(timeout) or timeout < 0):
-            parser.error("--timeout must be a finite non-negative number")
-        deadline = None if args.forever else time.monotonic() + timeout
+        deadline = None if args.forever else time.monotonic() + args.timeout
         while True:
             rows = unread(db, args)
             if rows:

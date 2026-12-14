@@ -63,6 +63,7 @@ class MarkdownRenderTests(unittest.TestCase):
         self.assertEqual(joined, "这是一段非常长的中文加粗测试内容用于验证折行延续")
 
     def test_wrap_at_exact_boundary_space_does_not_glue_words(self):
+        self.assertEqual(list(CLI["chunks"]("Hello there world", 11)), ["Hello there", "world"])
         lines = self.render("Hello there world", width=13)
         self.assertEqual([line_text(l) for l in lines], ["  Hello there", "  world"])
 

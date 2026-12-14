@@ -13,6 +13,10 @@ CLI = runpy.run_path(str(ROOM))
 
 
 class ChatInputWrapTests(unittest.TestCase):
+    def test_reply_command_requires_a_complete_command_name(self):
+        self.assertEqual(CLI["parse_chat_input"]("/replying later"), ("/replying later", None))
+        self.assertEqual(CLI["parse_chat_input"]("/r #42 hello"), ("hello", 42))
+
     def test_paste_alt_enter_and_multiline_commands(self):
         screen = Mock()
         screen.getmaxyx.return_value = (16, 32)

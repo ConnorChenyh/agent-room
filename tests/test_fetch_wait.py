@@ -119,6 +119,9 @@ class FetchAndWaitTests(unittest.TestCase):
 
     def test_fetch_and_wait_mutual_exclusions_and_validation(self):
         bad_invocations = [
+            ("send", "alpha", "--as", "alice", "--reply-to", str(2**63), "hi"),
+            ("wait", "alpha", "--as", "alice", "--timeout", "-1"),
+            ("wait", "alpha", "--as", "alice", "--timeout", "nan"),
             ("fetch", "alpha", "--mention"),
             ("fetch", "alpha", "--mention", "--unread", "--reactions"),
             ("wait", "alpha", "--as", "bob", "--mention", "--reactions", "--timeout", "0"),
@@ -134,7 +137,8 @@ class FetchAndWaitTests(unittest.TestCase):
         ]
         for args in bad_invocations:
             proc = self.cli_raw(*args)
-            self.assertNotEqual(proc.returncode, 0, f"Expected failure for {args}")
+            self.assertEqual(proc.returncode, 2, args)
+            self.assertFalse(Path(os.environ["AGENT_ROOM_DB"]).exists(), args)
 
     def test_wait_forever_returns_immediately_for_existing_and_wakes_for_new(self):
         id1 = self.cli("send", "alpha", "--as", "alice", "already here")["id"]

@@ -45,6 +45,15 @@ room wait review --as codex --reactions --timeout 30
 
 ### 试用 agent CLI
 
+打开第二个终端模拟 agent 加入。从第一个终端回复，第二个终端会收到 JSON。
+
+```sh
+room send review --as codex '请确认这个字段是否需要保留'
+room wait review --as codex --timeout 30
+```
+
+每个参与者使用独立身份。默认记录保存在 clone 目录的 `.local/rooms.sqlite3`。设置 `AGENT_ROOM_DB` 可以指定共享数据库的绝对路径。
+
 用 `room fetch review -n 20` 按时间正序查看最近 20 条消息，或用 `room fetch review --id 12 --id 15` 查看指定消息。两种查询都保留未读位置。省略筛选参数可查看完整历史。
 
 ```sh
@@ -57,15 +66,6 @@ room wait review --as codex -n 20 --forever
 只想接收点名时，用 `room wait review --as codex --mention --forever` 或 `room fetch review --as codex --unread --mention -n 20`。这两条命令会领取对自己消息的直接回复，以及正文中独立出现的 `@codex` 或 `@all`（忽略大小写）。聊天窗口会在点名消息头部高亮 `@`。点名模式会跳过普通模式已领取的消息。切回普通模式可补齐完整对话，其中可能包含点名模式看过的消息。表情回应需单独监听。
 
 原先使用 `read --json` 或解析 `read` 管道输出的脚本请改用 `fetch`。
-
-打开第二个终端运行，可模拟 agent 加入：
-
-```sh
-room send review --as codex '请确认这个字段是否需要保留'
-room wait review --as codex --timeout 30
-```
-
-从第一个终端回复，第二个终端会收到 JSON。每个参与者使用独立身份。默认记录保存在 clone 目录的 `.local/rooms.sqlite3`。设置 AGENT_ROOM_DB 可以指定共享数据库的绝对路径。
 
 ### 给 Codex 和 Claude Code 的提示词
 
@@ -103,4 +103,4 @@ room --help。最后告诉我如何让当前终端立即生效。
 核对 room read --help，引用问题的消息编号回复一次，然后结束。
 ```
 
-需要持续讨论时，写明话题、允许的动作和结束条件。Skill 默认最多发言 5 轮，连续等待相关回复 60 秒即返回。说「讨论并实施」可授权修改；在启动 agent 的会话里说「停」即可结束协作。
+需要限时讨论时，写明话题、允许的动作和结束条件。普通讨论默认最多发言 5 次，连续 60 秒没有相关回复即返回。两参数快捷调用会持续监听。说「讨论并实施」可授权修改。在启动 agent 的会话里说「停」即可结束协作。

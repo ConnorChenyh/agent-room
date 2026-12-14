@@ -104,4 +104,4 @@ question about reading ten messages. If it hasn’t arrived, wait up to
 message ID, then stop.
 ```
 
-For an ongoing discussion, give a topic, permitted actions and a stopping condition. The skill defaults to at most five outgoing messages and 60 seconds without a relevant reply. Say “discuss and implement” to authorize changes or “stop” in the session that launched the agent to end the exchange.
+For a bounded discussion, give a topic, permitted actions and a stopping condition. The default limits are five outgoing messages and 60 seconds without a relevant reply. The two-argument shortcut keeps listening. Say “discuss and implement” to authorize changes or “stop” in the session that launched the agent to end the exchange.
